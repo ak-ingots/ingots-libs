@@ -54,6 +54,7 @@ implemented once built; the rest waits as drafts.
 |---|---|
 | [methods/](methods/README.md) | How a user proves who it is: the identifiers and the credentials, the methods, their protocols (sign-up, sign-in, bind) and toggles, the password they share, the second factors, a file each |
 | [sessions.md](sessions.md) | What a sign-in opens: the token, the attributes, the work in a session, the lifetime and the limit |
+| [step-up.md](step-up.md) | Step-up: what a protected operation asks beside the session, a proof with the call, a code the call asks; the guard and the kinds of the project in one place |
 | [sign-out.md](sign-out.md) | How a session ends by a user or an operator, and a block |
 | [access.md](access.md) | What a caller may do: the permissions, the users and the groups |
 | [profile.md](profile.md) | What the auth knows of a user: the tags, the attributes, the permissions, and the profile a client sees; its version and history; its data by the GDPR |
@@ -255,7 +256,7 @@ The stories checked against the cheat sheets of OWASP (2026-11-20):
 | The strength of a password | the policies as operations, no rule of composition; the length of OWASP by default, the leaked ones refused ([password.2.4](methods/password.md#password-2-4)) | — |
 | The messages and the timing | one reply, the dummy hash, the floor ([methods.4.2](methods/README.md#methods-4-2)) | the same for the recovery and the ban |
 | The throttle | the answers of an attempt limited | the ban by the identifier ([methods.4.3](methods/README.md#methods-4-3)) |
-| The change of a password, the re-authentication | the old password verified, the other sessions closed ([password.1.4](methods/password.md#password-1-4)) | the fresh proof ([sessions.4.1](sessions.md#sessions-4-1)) |
+| The change of a password, the re-authentication | the old password verified, the other sessions closed ([password.1.4](methods/password.md#password-1-4)) | the proofs of the operations on credentials ([step-up.1.3](step-up.md#step-up-1-3)) |
 | The recovery of a password | — | [password.3.1](methods/password.md#password-3-1) |
 | The second factor | — | TOTP, the codes of recovery, the failure told ([factors](methods/factors.md)) |
 | The session: its token, its expiry, the logout | 256 random bits kept hashed; idle and absolute; revoked on the server; the own sessions listed and closed; the record | — |
@@ -362,7 +363,8 @@ order (the user, 2026-11-20):
     the notices, on the events of ingots ([events](../events/README.md)):
     after the ingots release of the events, the auth moves onto it, then
     builds the change. The fresh proof goes to 16, with its first
-    consumers (the user, 2026-11-24). Built.
+    consumers (the user, 2026-11-24); then the step-up, 17.
+    Built.
 13. [password.3.1](methods/password.md#password-3-1): the recovery of the
     password by a code by mail.
 14. [methods.4.3](methods/README.md#methods-4-3): the ban of an identifier
@@ -373,10 +375,15 @@ order (the user, 2026-11-20):
     the change of a factor.
 16. [methods.5.1](methods/README.md#methods-5-1),
     [factors.1.2](methods/factors.md#factors-1-2),
-    [sessions.4.1](sessions.md#sessions-4-1): the bind, the change of an
+    [step-up.1.3](step-up.md#step-up-1-3): the bind, the change of an
     identifier, a nickname or an email, each by its method, the list and the
-    unbind of the own identifiers, the fresh proof they take; the code by
+    unbind of the own identifiers, proved every call; the code by
     mail as a factor; the providers after it.
+17. [step-up.1.1](step-up.md#step-up-1-1)–[1.8](step-up.md#step-up-1-8),
+    [2.1](step-up.md#step-up-2-1)–[2.2](step-up.md#step-up-2-2): the step-up,
+    the kinds after them, each its stories
+    ([step-up](step-up.md#slices)), for words-project (the user, 2026-11-25,
+    2026-11-28).
 
 Later, each in a slice of its own once its needs are built:
 [methods.2.5](methods/README.md#methods-2-5),

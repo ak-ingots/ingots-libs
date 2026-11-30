@@ -9,8 +9,8 @@ for the dangerous actions of an admin (the user, 2026-11-24, 2026-11-25).
 A protected operation takes its proof in a field of its request. A client
 knows what to ask from three places:
 
-1. the metadata of the auth: the kinds the project accepts, the first the
-   default, none when it asks no proof;
+1. the metadata of the auth: the kinds of the project, the first the
+   default, whatever its guard, as an operation may be proved by another guard;
 2. the profile: which of them the user has set up;
 3. the request of the operation: protected when it has the field `proof`,
    which no other request has.
@@ -18,10 +18,11 @@ knows what to ask from three places:
 So a client asks the user for a proof with the form, and the call goes
 once; and when the request has `proof`, the metadata kinds, and the
 profile none of them, it tells the user before the call, at the form, to
-set one up, rather than wait for the refusal. The proof is abstract here: a kind of a proof is what a
-client gives, a dataclass, and how it is checked, a verifier, implemented
-where its secret lives, a method, a factor; the kinds get their own stories
-([Open questions](#open-questions)). What tells them apart, for the
+set one up, rather than wait for the refusal. The proof is abstract here: a
+kind of a proof is what a client gives, a dataclass, and its verifier, an
+adapter in a slot of `auth.step_up` of the unit where its secret lives, a
+method, a factor, which knows nothing of the step-up; the kinds get their
+own stories ([Open questions](#open-questions)). What tells them apart, for the
 mechanism:
 
 | A kind, for example | Given at once | Used once | Bound to the call |
@@ -47,12 +48,17 @@ client handles them all, sends the same call again, the form never lost:
 
 | Reason | What it tells | The client | Done by the server |
 |---|---|---|---|
-| `PROOF_REQUIRED` | no proof, or of a kind not accepted; `accepted` | asks one of them, the same call with it | nothing |
+| `PROOF_REQUIRED` | no proof, or of a kind not accepted; `accepted`, the kinds of the guard | asks one of them the profile has set up, the same call with it | nothing |
 | `PROOF_CODE_SENT` | a step: the code the call asked is sent; `kind` | asks the code, the same call with it | **sent a code**: never repeated by itself, as each repeat sends one more |
 | `PROOF_REFUSED` | a wrong proof | asks again | a failure counted by the kind |
 | `PROOF_EXPIRED` | a code too old, or tried out | asks a new code, `send_code` again | the code gone |
-| `PROOF_NOT_CONFIGURED` | the profile has none of the kinds; `configurable` | leads to the setup ([1.6](#step-up-1-6)) | nothing |
+| `PROOF_NOT_CONFIGURED` | a proof of a kind the profile has not set up; `kind` | reads the profile again, leads to the setup ([1.6](#step-up-1-6)) | nothing |
 | `SIGN_IN_REQUIRED` | the setup asks a fresh sign-in ([1.7](#step-up-1-7)) | signs in again | nothing |
+
+A client that sends what does not fit is refused, and reads the metadata
+and the profile again: the server takes the verifier of the type of the
+proof at once, and asks none of the other kinds what the profile has set
+up.
 
 A monitoring counts them by the reason, not by the status: a
 `PROOF_CODE_SENT` is the usual flow of a code, no alarm. As GitHub asks its
@@ -79,10 +85,9 @@ operation; the errors; `Proof` of the contract.
 
 ```mermaid
 flowchart LR
-    Operation["a protected operation<br/>BaseAuthProvedOperation"] --> Owner["its unit<br/>AuthStepUpOwner._get_proof_guard()"]
-    Owner -->|by default| Default["auth.step_up.default<br/>a guard: open, every call, ..."]
-    Owner -->|an exception| Own["a guard of the unit"]
-    Default --> Kinds["auth.step_up._get_verifiers()<br/>the kinds the project accepts"]
+    Operation["a protected operation<br/>BaseAuthProvedOperation._get_proof_guard()"] -->|by default| Default["auth.step_up.default<br/>a guard: open, every call, ..."]
+    Operation -->|an exception| Own["another guard of auth.step_up<br/>in a slot of its own"]
+    Default --> Kinds["the slots of verifiers of auth.step_up<br/>the kinds of the project, adapters"]
     Own --> Kinds
     Kinds --> Password["auth.methods.password"]
     Kinds --> Factor["a factor, a code sent, ...<br/>in its own space"]
@@ -109,13 +114,13 @@ stateDiagram-v2
 
 | # | Actor | Story | Needs | Status | Coverage |
 |---|---|---|---|---|---|
-| <a id="step-up-1-1"></a>1.1 | application | **I protect an operation, and the project sets how it is proved, in one place.**<br>• A protected operation extends `BaseAuthProvedOperation`: its parameters, a dataclass, carry `proof: AuthProof \| None`, mypy refusing parameters without it; it is proved before it runs, whatever runs it.<br>• Its unit is an `AuthStepUpOwner`: the guard of its operations is that of the hook `_get_proof_guard()`, by default the project's, `auth.step_up.default`, a slot, `AuthOpenGuard` by default: nothing asked, the field left empty.<br>• The kinds the project accepts are of the hook `_get_verifiers()` of its `AuthStepUpUnit`, references to the kinds in their spaces, typed, `AuthProofVerifier`; no kind made twice.<br>• `root` and `auth.system` prove nothing, as they have no session nor secret, and who runs as them holds the application already ([1.8](#step-up-1-8)): waived by the base of the guard, named, not any caller without a session, so that a caller of a service of an application turns no protection off ([Q5](#open-questions)).<br>• Example: given a shop whose payment is protected, and a project that sets no proof, when alice pays with no proof, then she pays. | — | Draft | — |
-| <a id="step-up-1-2"></a>1.2 | end user | **I give a proof with my call, asked with the form, and the call goes once.**<br>• The guard `AuthEveryCallGuard`: a proof of a kind the profile has set up, given at once, a password, a PIN, a code of an app, verified by its kind, then the operation runs.<br>• A wrong proof is refused by `PROOF_REFUSED`, `PERMISSION_DENIED` of gRPC, 403 over HTTP, the session kept: not 401, the token is good; the client asks again.<br>• A call without a proof, or with one of a kind the profile has not, a client that did not know, is refused by `PROOF_REQUIRED`, its details telling `accepted`, the kinds the project accepts and the profile has set up; no failure counted: a proof of another kind is no proof, not a wrong one; the client asks the user for one of them and sends the same call again.<br>• Example: given a project proving every call, when alice pays giving her password, then she pays; when a client of an old version pays with none, then it is refused, told what she can give, and the same payment goes with it. | [1.1](#step-up-1-1) | Draft | — |
-| <a id="step-up-1-3"></a>1.3 | application | **A unit proves its operations otherwise than the project, declared where it is.**<br>• Its slot of a guard and its hook: `guard = Slot(AppPasswordGuard)`, a guard of its own accepting the password alone, or another strategy, `_get_proof_guard()` returning it; an exception, seen in the code of the unit. A guard is a strategy, stateless: a second one costs nothing, the state of the kinds is in their spaces.<br>• The operations of the core that touch a credential or an identifier of the profile, a bind, an unbind ([methods.5.1](methods/README.md#methods-5-1)), a factor turned on, off, changed ([factors.1.6](methods/factors.md#factors-1-6)), are protected, their units proving every call by default, as OWASP asks a re-authentication there; an application changes it the same way.<br>• Example: given a project accepting the password or a code by mail, and the deletion of a page by the password alone, when alice deletes a page giving a code, then she is refused, told the password is required. | [1.1](#step-up-1-1) | Draft | — |
+| <a id="step-up-1-1"></a>1.1 | application | **I protect an operation, and the project sets how it is proved, in one place.**<br>• A protected operation is a wrapper, `BaseAuthProvedOperation`, of an operation as it is, its body unmoved, of its hook `_get_wrapped_cls()`: its parameters, a dataclass, extend those of the wrapped with `proof: AuthProof \| None`, mypy refusing parameters without it, or a wrapped of other parameters or of another result; proved, then the wrapped runs, created at the place of the wrapper, its permissions its own, whatever runs it. The unit declares the wrapper alone.<br>• Declared wherever, no mixin asked of its unit: its guard is that of its hook `_get_proof_guard()`, by default the project's, `auth.step_up.default`, a slot, `AuthOpenGuard` by default: nothing asked, the field left empty.<br>• The kinds of the project are the slots of verifiers of its `AuthStepUpUnit`, `password` by default, in the order of preference, a kind a slot more: each a `BaseAuthProofVerifier`, an adapter of the unit where its secret lives, which knows nothing of the step-up; a guard accepts them all unless its hook `_get_proof_types()` narrows them, by their types.<br>• `root` and `auth.system` prove nothing, as they have no session nor secret, and who runs as them holds the application already ([1.8](#step-up-1-8)): waived by the base of the guard, named, not any caller without a session, so that a caller of a service of an application turns no protection off ([Q5](#open-questions)).<br>• Example: given a shop whose payment is protected, and a project that sets no proof, when alice pays with no proof, then she pays. | — | Draft | — |
+| <a id="step-up-1-2"></a>1.2 | end user | **I give a proof with my call, asked with the form, and the call goes once.**<br>• The guard `AuthEveryCallGuard`: a proof of a kind the profile has set up, given at once, a password, a PIN, a code of an app, verified by its kind, then the operation runs.<br>• A wrong proof is refused by `PROOF_REFUSED`, `PERMISSION_DENIED` of gRPC, 403 over HTTP, the session kept: not 401, the token is good; the client asks again.<br>• The verifier is that of the exact type of the proof, taken at once, none of the other kinds asked.<br>• A call without a proof, or with one of a kind not accepted, a client that did not know, is refused by `PROOF_REQUIRED`, its details telling `accepted`, the kinds of the guard, as those of an operation proved otherwise are not in the metadata; no failure counted: a proof of another kind is no proof, not a wrong one; the client asks the user for one of them the profile has set up and sends the same call again.<br>• Example: given a project proving every call, when alice pays giving her password, then she pays; when a client of an old version pays with none, then it is refused, told what she can give, and the same payment goes with it. | [1.1](#step-up-1-1) | Draft | — |
+| <a id="step-up-1-3"></a>1.3 | application | **An operation is proved otherwise than the project, its guard beside the project's.**<br>• A guard in a slot of its own of `auth.step_up`, `by_password = Slot(AppPasswordGuard)`, accepting the password alone, or another strategy, and the hook `_get_proof_guard()` of the operation returning it: every guard of the project in one place, the exception seen in the code of the operation. A guard is a strategy, stateless: a second one costs nothing, the state of the kinds is in their spaces.<br>• The operations of the core that touch a credential or an identifier of the profile, a bind, an unbind ([methods.5.1](methods/README.md#methods-5-1)), a factor turned on, off, changed ([factors.1.6](methods/factors.md#factors-1-6)), are protected, their guard, `auth.step_up.credentials`, proving every call by default, as OWASP asks a re-authentication there; an application changes it the same way.<br>• Example: given a project accepting the password or a code by mail, and the deletion of a page by the password alone, when alice deletes a page giving a code, then she is refused, told the password is required. | [1.1](#step-up-1-1) | Draft | — |
 | <a id="step-up-1-4"></a>1.4 | end user | **I change a secret by the old one, whatever the proof of the project.**<br>• The change of the password by the old password ([password.1.4](methods/password.md#password-1-4)), of a secret of a kind by the old one: the old secret is the proof the change takes, not a protected operation; with no proof in the project, they ask it still.<br>• Example: given a project proving every call, when alice changes her password giving the old one, then no other proof is asked. | [password.1.4](methods/password.md#password-1-4) | Draft | — |
-| <a id="step-up-1-5"></a>1.5 | client | **I know which proof to ask before my form is sent, and handle a refusal in one place.**<br>• An operation is protected when its request has the field `proof`: the contract tells it, not the metadata. The metadata ([auth.1.1](README.md#auth-1-1)) tells the kinds the project accepts, `auth.step_up.get_proof_types()`, in the order of preference, the first the default, none when the project asks no proof; what a client sees of a profile tells which of them it has set up: the form asks the proof with its fields, and the call goes once; with none set up, the form tells the user to set one up before the call ([1.6](#step-up-1-6)).<br>• A unit proving otherwise ([1.3](#step-up-1-3)) is not in the metadata: the client asks the default, and `PROOF_REQUIRED` tells the kinds of that unit; an exception is rare, its refusal once.<br>• A refusal is an error, not a second shape of the answer: an RPC answers its result or an error, as ever, `ProofRequired`, `ProofCodeSent` in the details of the status of gRPC, of the body of the 403 over HTTP; a wrapper of the transport catches it, asks the user, sends the same call again, and the code that called gets its typed result. A protected operation unprotected before breaks no client: an old one gets an error it can tell.<br>• The contract: `ingot_auth.api.step_up.v1.Proof`, a `oneof` of the kinds and `send_code`, a field of the request of a protected operation alone, of the auth or of any addon or application, added when the operation is protected, a change that breaks nothing in proto3. The transport maps a field of the `oneof` to its dataclass and back, the one place that knows the names. | [1.2](#step-up-1-2) | Draft | — |
-| <a id="step-up-1-6"></a>1.6 | end user | **I have none of the proofs the project accepts, and I am led to set one up.**<br>• Refused by `PROOF_NOT_CONFIGURED`, its details telling `configurable`, the kinds the project accepts; checked before the kind of a proof, so that no one is asked for a secret they have not.<br>• The client leads the user to the setup of one, then sends the call again.<br>• What a client sees of a profile: which kinds it has set up, never more, so it should lead before the call, at the form; the refusal for a client that did not.<br>• Example: given a project accepting the password and a code by mail, and bob signed up by Google, with neither, when he pays, then he is refused, told what he can set up. | [1.2](#step-up-1-2) | Draft | — |
-| <a id="step-up-1-7"></a>1.7 | end user | **I set up a proof by a fresh sign-in, as no proof is there to give.**<br>• The setup of a kind is protected by `AuthSignInGuard`: waived within `AUTH_STEP_UP_SIGN_IN_SECONDS` of the sign-in, by the password, by the provider again (`prompt=login` of OIDC); past it, a proof the profile has, as every call; with none, `SIGN_IN_REQUIRED`, the client signing the user in again, the session kept.<br>• So a stolen token sets up no proof of its own: it took a sign-in or a proof the thief has not.<br>• Example: given bob signed up by Google an hour ago, with no proof, when he sets one up, then he is asked to sign in again; he does, and sets it up. | [1.6](#step-up-1-6), [sessions.2.2](sessions.md#sessions-2-2) | Draft | — |
+| <a id="step-up-1-5"></a>1.5 | client | **I know which proof to ask before my form is sent, and handle a refusal in one place.**<br>• An operation is protected when its request has the field `proof`: the contract tells it, not the metadata. The metadata ([auth.1.1](README.md#auth-1-1)) tells the kinds the project accepts, the keys of `auth.step_up.get_verifiers()`, in the order of preference, the first the default, whatever the guard of the project, as an operation may be proved by another guard; what a client sees of a profile tells which of them it has set up: the form asks the proof with its fields, and the call goes once; with none set up, the form tells the user to set one up before the call ([1.6](#step-up-1-6)).<br>• An operation proved otherwise ([1.3](#step-up-1-3)) is not in the metadata: the client asks the default, and `PROOF_REQUIRED` tells the kinds of its guard; an exception is rare, its refusal once.<br>• A refusal is an error, not a second shape of the answer: an RPC answers its result or an error, as ever, `ProofRequired`, `ProofCodeSent` in the details of the status of gRPC, of the body of the 403 over HTTP; a wrapper of the transport catches it, asks the user, sends the same call again, and the code that called gets its typed result. A protected operation unprotected before breaks no client: an old one gets an error it can tell.<br>• The contract: `ingot_auth.api.step_up.v1.Proof`, a `oneof` of the kinds and `send_code`, a field of the request of a protected operation alone, of the auth or of any addon or application, added when the operation is protected, a change that breaks nothing in proto3. The transport maps a field of the `oneof` to its dataclass and back, the one place that knows the names. | [1.2](#step-up-1-2) | Draft | — |
+| <a id="step-up-1-6"></a>1.6 | end user | **I have none of the proofs the project accepts, and I am led to set one up.**<br>• What a client sees of a profile: which kinds it has set up, never more; with the metadata, the kinds of the project, it leads the user to the setup before the call, at the form, so that no one is asked for a secret they have not.<br>• A proof of a kind the profile has not set up, a client that did not read the profile again, is refused by `PROOF_NOT_CONFIGURED`, its details telling the `kind`; the client reads the profile again and leads to the setup, then sends the call again.<br>• Example: given a project accepting the password and a code by mail, and bob signed up by Google, with neither, when he opens the form of a payment, then he is led to set one up; a client that sends his password all the same is refused, told the password is not set up. | [1.2](#step-up-1-2) | Draft | — |
+| <a id="step-up-1-7"></a>1.7 | end user | **I set up a proof by a fresh sign-in, as no proof is there to give.**<br>• The setup of a kind is protected by `AuthSignInGuard`: waived within `AUTH_STEP_UP_SIGN_IN_SECONDS` of the sign-in, by the password, by the provider again (`prompt=login` of OIDC); past it, a proof the profile has, as every call; with none given, `SIGN_IN_REQUIRED`, the client knowing by the profile that it has none to give, signing the user in again, the session kept.<br>• So a stolen token sets up no proof of its own: it took a sign-in or a proof the thief has not.<br>• Example: given bob signed up by Google an hour ago, with no proof, when he sets one up, then he is asked to sign in again; he does, and sets it up. | [1.6](#step-up-1-6), [sessions.2.2](sessions.md#sessions-2-2) | Draft | — |
 | <a id="step-up-1-8"></a>1.8 | operator | **I run the commands of the auth in the container of the application, and no proof is asked: the container is the trust.**<br>• Who holds the container holds the code, the configs, the storage: a proof asked there guards nothing, a line of Python goes round it. The command line in the container runs as `root` ([1.1](#step-up-1-1)), waived; what it does is recorded, by the caller, as ever ([activity.1.1](activity.md#activity-1-1)).<br>• A command line out of the container, on the laptop of an admin, calling the API, is a client as any ([1.5](#step-up-1-5)): its wrapper asks the proof and sends the call again, its user an end user.<br>• Example: given the project proving every call, when the operator removes bob from the admins on the command line of the container, then no proof is asked, and the record tells the operator did. | [1.1](#step-up-1-1) | Draft | — |
 
 ### 2. A code asked by the call
@@ -128,7 +133,7 @@ bound to it, and the message tells what the user confirms, nothing else.
 
 | # | Actor | Story | Needs | Status | Coverage |
 |---|---|---|---|---|---|
-| <a id="step-up-2-1"></a>2.1 | end user | **My call asks a code, it comes for that call, and proves it alone.**<br>• The call with `proof: AuthSendCodeProof(kind=...)`, the kind the profile has set up: the guard has the kind send its code, `AuthSentProofVerifier.send()`, bound to the hash of the session, the full name of the operation and its parameters without the proof, computed by the server of the parameters, not of the request, the same over any transport; it answers `PROOF_CODE_SENT`, a step, not a failure, its details telling the kind.<br>• The message tells the operation, "the code to pay the order o4"; the same call with the code proves it, the kind finding the code by the hash computed again; a code of another call, of other parameters, is refused, `PROOF_REFUSED`.<br>• Example: given alice paying the order o4, when her call asks a code by mail, then a mail tells her it is for the payment of o4; the code pays o4, and refuses o5. | [1.2](#step-up-1-2) | Draft | — |
+| <a id="step-up-2-1"></a>2.1 | end user | **My call asks a code, it comes for that call, and proves it alone.**<br>• The call with `proof: AuthSendCodeProof(kind=...)`, the kind the profile has set up: the guard has the kind send its code, `BaseAuthSentProofVerifier.send()`, bound to the hash of the session, the full name of the operation and its parameters without the proof, computed by the server of the parameters, not of the request, the same over any transport; it answers `PROOF_CODE_SENT`, a step, not a failure, its details telling the kind.<br>• The message tells the operation, "the code to pay the order o4"; the same call with the code proves it, the kind finding the code by the hash computed again; a code of another call, of other parameters, is refused, `PROOF_REFUSED`.<br>• Example: given alice paying the order o4, when her call asks a code by mail, then a mail tells her it is for the payment of o4; the code pays o4, and refuses o5. | [1.2](#step-up-1-2) | Draft | — |
 | <a id="step-up-2-2"></a>2.2 | end user | **A code too old, or tried out, I ask again.**<br>• A code past its life or its attempts is refused by `PROOF_EXPIRED`, so that the client asks a new one, the same call with `send_code`, not the same code again; a code used once is gone. How long a code lives, how many attempts, how many sends a profile has, are of its kind ([Q1](#open-questions)).<br>• Example: given a code sent ten minutes ago, its life five, when alice gives it, then she is told it expired, and asks a new one. | [2.1](#step-up-2-1) | Draft | — |
 
 ## Flows
@@ -147,7 +152,7 @@ Waived: open, `root`, or by a strategy of its own ([1.1](#step-up-1-1)):
 sequenceDiagram
     participant Client
     participant Operation as PayOperation
-    participant Guard as the guard of its unit
+    participant Guard as its guard
     Client->>Operation: Pay(o1)
     Operation->>Guard: prove(caller, binding, None)
     Note over Guard: waived: root or auth.system, whatever the guard,<br/>any caller of AuthOpenGuard, or a strategy of its own
@@ -162,7 +167,7 @@ Given at once, a password, a PIN, a code of an app ([1.2](#step-up-1-2)):
 sequenceDiagram
     participant Client
     participant Operation as PayOperation
-    participant Guard as the guard of its unit
+    participant Guard as its guard
     participant Kind as a kind, in its space
     Note over Client: the request has proof, the PIN the default<br/>asks the PIN with the form
     Client->>Operation: Pay(o2, proof: {pin})
@@ -179,13 +184,10 @@ Required, a client that did not know ([1.2](#step-up-1-2)):
 sequenceDiagram
     participant Client
     participant Operation as PayOperation
-    participant Guard as the guard of its unit
-    participant Kind as a kind, in its space
+    participant Guard as its guard
     Client->>Operation: Pay(o2)
     Operation->>Guard: prove(caller, binding, None)
-    Guard->>Kind: is_configured(caller)
-    Kind-->>Guard: yes
-    Guard-->>Client: 403 PROOF_REQUIRED, accepted
+    Guard-->>Client: 403 PROOF_REQUIRED, accepted: the kinds of the guard
     Note over Client: asks the user, the form kept
     Client->>Operation: Pay(o2, proof)
     Operation->>Operation: execute
@@ -198,7 +200,7 @@ Refused ([1.2](#step-up-1-2)):
 sequenceDiagram
     participant Client
     participant Operation as PayOperation
-    participant Guard as the guard of its unit
+    participant Guard as its guard
     participant Kind as a kind, in its space
     Client->>Operation: Pay(o2, proof)
     Operation->>Guard: prove(caller, binding, proof)
@@ -216,17 +218,17 @@ None set up, then the setup by a fresh sign-in ([1.6](#step-up-1-6), [1.7](#step
 sequenceDiagram
     participant Client
     participant Operation as PayOperation
-    participant Guard as the guard of its unit
+    participant Guard as its guard
     participant Setup as the setup of a kind
-    Client->>Operation: Pay(o2)
-    Operation->>Guard: prove(caller, binding, None)
-    Guard-->>Client: 403 PROOF_NOT_CONFIGURED, configurable
+    Note over Client: the profile has none of the kinds of the metadata<br/>leads to the setup, at the form
     Client->>Setup: set up a kind
     Setup-->>Client: 403 SIGN_IN_REQUIRED, no proof to give
     Note over Client: signs in again, by the provider
     Client->>Setup: set up a kind
     Setup-->>Client: set up
     Client->>Operation: Pay(o2, proof)
+    Operation->>Guard: prove(caller, binding, proof)
+    Guard-->>Operation: proved
     Operation->>Operation: execute
     Operation-->>Client: paid
 ```
@@ -237,7 +239,7 @@ A code asked by the call ([2.1](#step-up-2-1), [2.2](#step-up-2-2)):
 sequenceDiagram
     participant Client
     participant Operation as DeleteTagOperation
-    participant Guard as the guard of its unit
+    participant Guard as its guard
     participant Kind as a kind the server sends
     Note over Client: the request has proof, a code by mail the default
     Client->>Operation: DeleteTag(tag_uid=1, proof: {send_code: mail})
@@ -269,61 +271,75 @@ class AuthPasswordProof(AuthProof):
 class AuthSendCodeProof(AuthProof):
     kind: type[AuthProof]  # AuthMailCodeProof
 
-# a kind, where its secret lives
-class AuthProofVerifier[ProofType: AuthProof](t.Protocol):
+# a kind: an adapter of the unit where its secret lives, a slot of auth.step_up;
+# a module a kind in step_up/verifiers/, its proof beside it
+class BaseAuthProofVerifier[ProofType: AuthProof](Entity):
     def get_proof_type(self) -> type[ProofType]: ...
     async def is_configured(self, caller: Caller) -> bool: ...
     async def verify(self, caller: Caller, proof: ProofType, binding: str) -> None: ...
 
-class AuthSentProofVerifier[ProofType: AuthProof](AuthProofVerifier[ProofType], t.Protocol):
+class BaseAuthSentProofVerifier[ProofType: AuthProof](BaseAuthProofVerifier[ProofType]):
     async def send(self, caller: Caller, binding: str, operation: str) -> None: ...
 
-class AuthPassword(Unit, AuthProofVerifier[AuthPasswordProof]): ...
+class AuthPasswordVerifier(BaseAuthProofVerifier[AuthPasswordProof]): ...  # of methods.password
 
 # the guards, strategies
 class BaseAuthProofGuard(Entity):
-    def get_proof_types(self) -> tuple[type[AuthProof], ...]: ...
-    async def prove(self, caller, operation, binding, proof) -> None: ...  # final
-    async def _is_waived(self, caller: Caller) -> bool: ...
-    def _get_verifiers(self) -> Sequence[AuthProofVerifier[t.Any]]: ...  # the project's
+    async def prove(self, caller, operation, binding, proof) -> None: ...  # final: root, system
+    async def _prove(self, caller, operation, binding, proof) -> None: ...  # the strategy
 
-class AuthOpenGuard(BaseAuthProofGuard): ...       # the default
-class AuthEveryCallGuard(BaseAuthProofGuard): ...
-class AuthSignInGuard(BaseAuthProofGuard): ...     # the setup of a kind
+class AuthOpenGuard(BaseAuthProofGuard): ...       # the default, nothing asked
+class AuthEveryCallGuard(BaseAuthProofGuard):      # a proof every call, by its type:
+    # the verifier of the type at once, set up, verified; no other kind asked
+    def _get_proof_types(self) -> tuple[type[AuthProof], ...]: ...  # the project's
+class AuthSignInGuard(AuthEveryCallGuard): ...     # the setup of a kind
+
+# the container of the feature: no logic of a check
+class AuthStepUpUnit(Unit):
+    default: Slot[BaseAuthProofGuard] = Slot(AuthOpenGuard)  # the guards
+    password = Slot(AuthPasswordVerifier)                    # the kinds, beside
+    def get_verifiers(self) -> Mapping[type[AuthProof], BaseAuthProofVerifier[t.Any]]: ...
+    def get_verifier[P: AuthProof](self, kind: type[P]) -> BaseAuthProofVerifier[P] | None: ...
 
 # the project, in one place
 class AppStepUpUnit(AuthStepUpUnit):
     default = Slot(AuthEveryCallGuard)
-
-    def _get_verifiers(self) -> Sequence[AuthProofVerifier[t.Any]]:
-        methods = self.project.auth.methods
-        return (methods.password, methods.code)
+    code = Slot(AuthMailCodeVerifier)  # a kind more, the metadata tells it
 
 class AppAuthUnit(AuthUnit):
     step_up = Slot(AppStepUpUnit)
 
-# a protected operation: its parameters carry the proof
+# a protected operation: a wrapper of an operation as it is
+class PayOperation(BaseOperation[PayParameters, str]):  # as it was, its body in _run
+    ...
+
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
-class PayParameters:
-    order_uid: str
+class ProvedPayParameters(PayParameters):
     proof: AuthProof | None = None
 
-class PayOperation(BaseAuthProvedOperation[PayParameters, str]):
-    async def _run_proved(self, parameters, metadata) -> str: ...
+class ProvedPayOperation(BaseAuthProvedOperation[ProvedPayParameters, str]):
+    def _get_wrapped_cls(self) -> type[PayOperation]:  # mypy: its parameters, its result
+        return PayOperation
 
-class ShopUnit(AuthStepUpOwner, Unit):
-    op_pay = Factory(PayOperation)
+class ShopUnit(Unit):
+    op_pay = Factory(ProvedPayOperation)  # the wrapper alone
 
-# an exception, where it is: the password alone
+# an exception: a guard in a slot of auth.step_up, taken by the operation
 class AppPasswordGuard(AuthEveryCallGuard):
-    def _get_verifiers(self) -> Sequence[AuthProofVerifier[t.Any]]:
-        return (self.project.auth.methods.password,)
+    def _get_proof_types(self) -> tuple[type[AuthProof], ...]:
+        return (AuthPasswordProof,)
 
-class AppCmsPagesUnit(CmsPagesUnit):
-    guard = Slot(AppPasswordGuard)
+class AppStepUpUnit(AuthStepUpUnit):  # the one above, its exceptions beside
+    by_password = Slot(AppPasswordGuard)
+
+class AppProvedDeletePageOperation(ProvedDeletePageOperation):
+    project: "AppProject"
 
     def _get_proof_guard(self) -> BaseAuthProofGuard:
-        return self.guard
+        return self.project.auth.step_up.by_password
+
+class AppCmsPagesUnit(CmsPagesUnit):
+    op_delete = Factory(AppProvedDeletePageOperation)
 ```
 
 ```proto
@@ -338,7 +354,7 @@ message SendCode { string kind = 1; } // a field of the oneof, a code
 // in the details of PERMISSION_DENIED, the fields of the oneof
 message ProofRequired { repeated string accepted = 1; }
 message ProofCodeSent { string kind = 1; }
-message ProofNotConfigured { repeated string configurable = 1; }
+message ProofNotConfigured { string kind = 1; }
 
 // a protected request, of any service
 message DeleteTagRequest {
@@ -369,7 +385,7 @@ the kinds open, a kind of a contrib a subclass more.
 | Spoofing | A code sent for one call used for another, a payment of 10 confirming one of 1000. | The binding of the session, the operation, the parameters ([2.1](#step-up-2-1)). |
 | Spoofing | A short code guessed. | One use, a few attempts, a short life, `PROOF_EXPIRED` past them ([2.2](#step-up-2-2)); the limits of its kind. |
 | Spoofing | A stolen token, then the profile taken over by a change of its credentials. | The change of a secret by the old one ([1.4](#step-up-1-4)); a bind, an unbind, a factor proved every call ([1.3](#step-up-1-3)); the user told by mail. |
-| Elevation of privilege | An operation of an addon forgets to verify. | The proof verified by the base of the operation before it runs, its `_run` final; parameters without a proof refused by mypy. |
+| Elevation of privilege | An operation of an addon forgets to verify. | The proof verified by the wrapper before the wrapped runs, its `_run` final; parameters without a proof refused by mypy; the unit declaring the wrapper alone, no factory of the wrapped to call around it. |
 | Elevation of privilege | A proof of another kind passing. | Its kind checked first: `PROOF_REQUIRED` with the kinds accepted, no secret compared. |
 | Denial of service | Codes sent over and over to a user's mailbox. | A code only by a call of a protected operation, of a profile that set the kind up; its sends limited by its kind ([Q1](#open-questions)). |
 | Information disclosure | A secret, a code in the logs. | `repr=False` on the proof, the proof in a field, never a header; a refusal tells the kinds, never the secret. |
@@ -387,6 +403,16 @@ the kinds open, a kind of a contrib a subclass more.
 
 ## Alternatives
 
+- **A base of the operation, its body in `_run_proved`**, `_run` final:
+  the body moved out of `_run` when an operation is protected; a wrapper
+  of the operation as it is instead, created at its place by
+  `create_entity` of ingots (the user, 2026-11-30).
+- **A mixin first in the bases, its `_run` calling `super()`**: not final,
+  so that a subclass overriding `_run`, or the mixin put after the
+  operation, passes around the proof unseen.
+- **The class of the wrapped as a `ClassVar`**: it holds no type
+  variable, so mypy checks neither its parameters nor its result; a
+  typed hook, `_get_wrapped_cls()`.
 - **A call without a proof first, then the proof after the refusal**: a
   call more every time, the form waiting; the client asks the proof with
   the form, by its contract and the metadata, the refusal for a client
@@ -448,8 +474,8 @@ the kinds open, a kind of a contrib a subclass more.
 
 ## Slices
 
-1. The proofs: `AuthProof`, `AuthProofVerifier`, `AuthStepUpUnit`, the
-   guards open and every call, `BaseAuthProvedOperation`, `AuthStepUpOwner`,
+1. The proofs: `AuthProof`, `BaseAuthProofVerifier`, `AuthStepUpUnit`, the
+   guards open and every call, `BaseAuthProvedOperation`,
    the errors, `Proof` of the contract and its mapping, the kinds in the
    metadata ([1.1](#step-up-1-1)–[1.6](#step-up-1-6)),
    the password a kind; its first consumer an operation of the game

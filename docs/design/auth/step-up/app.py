@@ -7,16 +7,14 @@ in one place.
 
 import dataclasses
 import typing as t
-from collections.abc import Sequence
 
 from auth_stub import (
     AuthEveryCallGuard,
+    AuthPasswordProof,
     AuthProof,
-    AuthProofVerifier,
-    AuthStepUpOwner,
+    AuthMailCodeVerifier,
     AuthStepUpUnit,
     AuthProject,
-    AuthSignInGuard,
     AuthUnit,
     BaseAuthProofGuard,
     BaseAuthProvedOperation,
@@ -34,19 +32,31 @@ from ingots_stub import (
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
 class PayParameters:
     order_uid: str
-    proof: AuthProof | None = None
 
 
-class PayOperation(BaseAuthProvedOperation[PayParameters, str]):
+class PayOperation(BaseOperation[PayParameters, str]):
+    """An operation as it is, which knows no proof."""
+
     @t.override
     def _get_permissions(self) -> Permissions:
         return Permissions()
 
     @t.override
-    async def _run_proved(
-        self, parameters: PayParameters, metadata: OperationMetadata
-    ) -> str:
+    async def _run(self, parameters: PayParameters, metadata: OperationMetadata) -> str:
         return f"paid {parameters.order_uid}"
+
+
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class ProvedPayParameters(PayParameters):
+    proof: AuthProof | None = None
+
+
+class ProvedPayOperation(BaseAuthProvedOperation[ProvedPayParameters, str]):
+    """Protected: the payment wrapped, its body where it was."""
+
+    @t.override
+    def _get_wrapped_cls(self) -> type[PayOperation]:
+        return PayOperation
 
 
 class ViewCartOperation(BaseOperation[None, list[str]]):
@@ -61,95 +71,121 @@ class ViewCartOperation(BaseOperation[None, list[str]]):
         return ["a book"]
 
 
-class ShopUnit(AuthStepUpOwner, Unit):
-    op_pay = Factory(PayOperation)
+class ShopUnit(Unit):
+    op_pay = Factory(ProvedPayOperation)
     op_view_cart = Factory(ViewCartOperation)
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
 class DeletePageParameters:
     page_uid: str
-    proof: AuthProof | None = None
 
 
-class DeletePageOperation(BaseAuthProvedOperation[DeletePageParameters, None]):
+class DeletePageOperation(BaseOperation[DeletePageParameters, None]):
     @t.override
     def _get_permissions(self) -> Permissions:
         return Permissions()
 
     @t.override
-    async def _run_proved(
+    async def _run(
         self, parameters: DeletePageParameters, metadata: OperationMetadata
     ) -> None:
         pass
 
 
-class CmsPagesUnit(AuthStepUpOwner, Unit):
-    op_delete = Factory(DeletePageOperation)
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class ProvedDeletePageParameters(DeletePageParameters):
+    proof: AuthProof | None = None
+
+
+class ProvedDeletePageOperation(
+    BaseAuthProvedOperation[ProvedDeletePageParameters, None]
+):
+    @t.override
+    def _get_wrapped_cls(self) -> type[DeletePageOperation]:
+        return DeletePageOperation
+
+
+class CmsPagesUnit(Unit):
+    op_delete = Factory(ProvedDeletePageOperation)
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
 class SetUpParameters:
     """A stand-in of the setup of a kind, its own story later."""
 
-    proof: AuthProof | None = None
 
-
-class SetUpOperation(BaseAuthProvedOperation[SetUpParameters, None]):
+class SetUpOperation(BaseOperation[SetUpParameters, None]):
     @t.override
     def _get_permissions(self) -> Permissions:
         return Permissions()
 
     @t.override
-    async def _run_proved(
+    async def _run(
         self, parameters: SetUpParameters, metadata: OperationMetadata
     ) -> None:
         pass
 
 
-class SetUpUnit(AuthStepUpOwner, Unit):
-    """Its guard by the sign-in, the setup of a kind in the auth."""
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class ProvedSetUpParameters(SetUpParameters):
+    proof: AuthProof | None = None
 
-    guard = Slot(AuthSignInGuard)
-    op_set_up = Factory(SetUpOperation)
+
+class ProvedSetUpOperation(BaseAuthProvedOperation[ProvedSetUpParameters, None]):
+    """Of the auth: its guard by the sign-in, ``auth.step_up.setup``."""
+
+    @t.override
+    def _get_wrapped_cls(self) -> type[SetUpOperation]:
+        return SetUpOperation
 
     @t.override
     def _get_proof_guard(self) -> BaseAuthProofGuard:
-        return self.guard
+        return self.project.auth.step_up.setup
+
+
+class SetUpUnit(Unit):
+    op_set_up = Factory(ProvedSetUpOperation)
 
 
 # -- the application ----------------------------------------------------------
-
-
-class AppStepUpUnit(AuthStepUpUnit):
-    default = Slot(AuthEveryCallGuard)
-
-    @t.override
-    def _get_verifiers(self) -> Sequence[AuthProofVerifier[t.Any]]:
-        methods = self.project.auth.methods
-        return (methods.password, methods.code)
-
-
-class AppAuthUnit(AuthUnit):
-    step_up = Slot(AppStepUpUnit)
 
 
 class AppPasswordGuard(AuthEveryCallGuard):
     """The password alone, whatever else the project accepts."""
 
     @t.override
-    def _get_verifiers(self) -> Sequence[AuthProofVerifier[t.Any]]:
-        return (self.project.auth.methods.password,)
+    def _get_proof_types(self) -> tuple[type[AuthProof], ...]:
+        return (AuthPasswordProof,)
 
 
-class AppCmsPagesUnit(CmsPagesUnit):
-    """Proved by the password alone: an exception, declared where it is."""
+class AppStepUpUnit(AuthStepUpUnit):
+    """
+    Every guard of the project, its default and its exceptions, and beside
+    them its kinds, the password of the core and a code by mail, a slot more.
+    """
 
-    guard = Slot(AppPasswordGuard)
+    default = Slot(AuthEveryCallGuard)
+    by_password = Slot(AppPasswordGuard)
+    code = Slot(AuthMailCodeVerifier)
+
+
+class AppAuthUnit(AuthUnit):
+    step_up = Slot(AppStepUpUnit)
+
+
+class AppProvedDeletePageOperation(ProvedDeletePageOperation):
+    """Proved by the password alone: an exception, seen in its code."""
+
+    project: "AppProject"
 
     @t.override
     def _get_proof_guard(self) -> BaseAuthProofGuard:
-        return self.guard
+        return self.project.auth.step_up.by_password
+
+
+class AppCmsPagesUnit(CmsPagesUnit):
+    op_delete = Factory(AppProvedDeletePageOperation)
 
 
 class AppProject(AuthProject):

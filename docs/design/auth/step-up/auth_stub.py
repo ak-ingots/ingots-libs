@@ -11,7 +11,6 @@ import abc
 import dataclasses
 import hashlib
 import typing as t
-from collections.abc import Sequence
 
 from ingots_stub import (
     BaseOperation,
@@ -21,8 +20,8 @@ from ingots_stub import (
     Permissions,
     Project,
     Slot,
-    SlotsOwner,
     Unit,
+    create_entity,
 )
 
 # -- what a client gives ------------------------------------------------------
@@ -109,19 +108,18 @@ class AuthProofExpiredError(Exception):
 
 class AuthProofNotConfiguredError(Exception):
     """
-    The profile has none of the proofs accepted: the client leads the user to
-    set one up, then sends the call again.
+    A proof of a kind the profile has not set up: the client reads the
+    profile again, and leads the user to set one up.
     """
 
-    args: tuple[str, tuple[type[AuthProof], ...]]
+    args: tuple[str, type[AuthProof]]
 
     @classmethod
-    def for_types(cls, configurable: tuple[type[AuthProof], ...]) -> t.Self:
-        names = ", ".join(kind.__name__ for kind in configurable)
-        return cls(f"no proof set up: {names}", configurable)
+    def for_type(cls, kind: type[AuthProof]) -> t.Self:
+        return cls(f"the proof is not set up: {kind.__name__}", kind)
 
     @property
-    def configurable(self) -> tuple[type[AuthProof], ...]:
+    def kind(self) -> type[AuthProof]:
         return self.args[1]
 
 
@@ -133,55 +131,17 @@ class AuthSignInRequiredError(Exception):
     """The session is not fresh enough: the user signs in again."""
 
 
-# -- the protocols of the kinds -----------------------------------------------
+# -- the units where the secrets live, which know nothing of the step-up ----
 
 
-class AuthProofVerifier[ProofType: AuthProof](t.Protocol):
-    """
-    A kind of a proof, implemented where its secret lives: what a client
-    gives, whether the profile has it, and its check, the call bound by
-    ``binding``.
-    """
-
-    def get_proof_type(self) -> type[ProofType]: ...
-
-    async def is_configured(self, caller: Caller) -> bool: ...
-
-    async def verify(self, caller: Caller, proof: ProofType, binding: str) -> None: ...
-
-
-@t.runtime_checkable
-class AuthSentProofVerifier[ProofType: AuthProof](
-    AuthProofVerifier[ProofType], t.Protocol
-):
-    """A kind the server sends, a code: asked by the call, bound to it alone."""
-
-    async def send(self, caller: Caller, binding: str, operation: str) -> None: ...
-
-
-# -- the stand-ins: the kinds in their own spaces ------------------------------
-
-
-class AuthPassword(Unit, AuthProofVerifier[AuthPasswordProof]):
-    """``auth.methods.password``: its secrets, their change, and the proof."""
+class AuthPassword(Unit):
+    """``auth.methods.password``: its secrets, their check and their change."""
 
     def __init__(self) -> None:
         self.secrets: dict[str, str] = {}
 
-    @t.override
-    def get_proof_type(self) -> type[AuthPasswordProof]:
-        return AuthPasswordProof
-
-    @t.override
-    async def is_configured(self, caller: Caller) -> bool:
-        return caller.uid in self.secrets
-
-    @t.override
-    async def verify(
-        self, caller: Caller, proof: AuthPasswordProof, binding: str
-    ) -> None:
-        if self.secrets.get(caller.uid) != proof.password:
-            raise AuthProofRefusedError("the password")
+    async def verify(self, password: str, uid: str) -> bool:
+        return self.secrets.get(uid) == password
 
     async def change(self, profile_uid: str, old: str, new: str) -> None:
         """Proved by the old password itself: no proof of the project asked."""
@@ -190,7 +150,7 @@ class AuthPassword(Unit, AuthProofVerifier[AuthPasswordProof]):
         self.secrets[profile_uid] = new
 
 
-class AuthMailCode(Unit, AuthSentProofVerifier[AuthMailCodeProof]):
+class AuthMailCode(Unit):
     """
     ``auth.methods.code``: a code mailed for one call, one use, a few
     attempts, a short life.
@@ -205,35 +165,94 @@ class AuthMailCode(Unit, AuthSentProofVerifier[AuthMailCodeProof]):
         self.mailbox: list[tuple[str, str, str]] = []
         self.codes: dict[tuple[str, str], tuple[str, int, float]] = {}
 
+    async def send(self, uid: str, key: str, what: str) -> None:
+        code = key[:6]  # random in the code, here seen by the checks
+        self.codes[uid, key] = (code, 0, self.project.auth.sessions.now)
+        self.mailbox.append((self.emails[uid], what, code))
+
+    async def check(self, uid: str, key: str, given: str) -> None:
+        if (uid, key) not in self.codes:
+            raise AuthProofRefusedError("no code for this call")
+        code, attempts, sent_at = self.codes.pop((uid, key))
+        if self.project.auth.sessions.now - sent_at >= self.LIFE_SECONDS:
+            raise AuthProofExpiredError("the code is too old")
+        if code != given:
+            if attempts + 1 >= self.MAX_ATTEMPTS:
+                raise AuthProofExpiredError("the code is tried out")
+            self.codes[uid, key] = (code, attempts + 1, sent_at)
+            raise AuthProofRefusedError("the code")
+
+
+# -- the verifiers: adapters of those units, slots of auth.step_up ------------
+
+
+class BaseAuthProofVerifier[ProofType: AuthProof](Entity):
+    """
+    A kind of a proof: what a client gives, whether a caller has it set up,
+    and its check, the call bound by ``binding``; an adapter of the unit
+    where its secret lives, in a slot of ``auth.step_up``.
+    """
+
+    project: "AuthProject"
+
+    @abc.abstractmethod
+    def get_proof_type(self) -> type[ProofType]:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    async def is_configured(self, caller: Caller) -> bool:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    async def verify(self, caller: Caller, proof: ProofType, binding: str) -> None:
+        raise NotImplementedError
+
+
+class BaseAuthSentProofVerifier[ProofType: AuthProof](BaseAuthProofVerifier[ProofType]):
+    """A kind the server sends, a code: asked by the call, bound to it alone."""
+
+    @abc.abstractmethod
+    async def send(self, caller: Caller, binding: str, operation: str) -> None:
+        raise NotImplementedError
+
+
+class AuthPasswordVerifier(BaseAuthProofVerifier[AuthPasswordProof]):
+    @t.override
+    def get_proof_type(self) -> type[AuthPasswordProof]:
+        return AuthPasswordProof
+
+    @t.override
+    async def is_configured(self, caller: Caller) -> bool:
+        return caller.uid in self.project.auth.methods.password.secrets
+
+    @t.override
+    async def verify(
+        self, caller: Caller, proof: AuthPasswordProof, binding: str
+    ) -> None:
+        if not await self.project.auth.methods.password.verify(
+            proof.password, caller.uid
+        ):
+            raise AuthProofRefusedError("the password")
+
+
+class AuthMailCodeVerifier(BaseAuthSentProofVerifier[AuthMailCodeProof]):
     @t.override
     def get_proof_type(self) -> type[AuthMailCodeProof]:
         return AuthMailCodeProof
 
     @t.override
     async def is_configured(self, caller: Caller) -> bool:
-        return caller.uid in self.emails
+        return caller.uid in self.project.auth.methods.code.emails
 
     @t.override
     async def send(self, caller: Caller, binding: str, operation: str) -> None:
-        code = binding[:6]  # random in the code, here seen by the checks
-        self.codes[caller.uid, binding] = (code, 0, self.project.auth.sessions.now)
-        self.mailbox.append((self.emails[caller.uid], operation, code))
+        await self.project.auth.methods.code.send(caller.uid, binding, operation)
 
     @t.override
     async def verify(
         self, caller: Caller, proof: AuthMailCodeProof, binding: str
     ) -> None:
-        key = caller.uid, binding
-        if key not in self.codes:
-            raise AuthProofRefusedError("no code for this call")
-        code, attempts, sent_at = self.codes.pop(key)
-        if self.project.auth.sessions.now - sent_at >= self.LIFE_SECONDS:
-            raise AuthProofExpiredError("the code is too old")
-        if code != proof.code:
-            if attempts + 1 >= self.MAX_ATTEMPTS:
-                raise AuthProofExpiredError("the code is tried out")
-            self.codes[key] = (code, attempts + 1, sent_at)
-            raise AuthProofRefusedError("the code")
+        await self.project.auth.methods.code.check(caller.uid, binding, proof.code)
 
 
 class AuthMethodsUnit(Unit):
@@ -260,17 +279,12 @@ class AuthSessions(Unit):
 
 class BaseAuthProofGuard(Entity):
     """
-    How a protected operation is proved, a strategy: :meth:`prove` passes a
-    call it waives, else takes a proof of a kind the profile has among those
-    of :meth:`_get_verifiers`, the project's by default.
+    How a protected operation is proved, a strategy: :meth:`prove` passes
+    root and system, then its hook :meth:`_prove` passes the call or
+    refuses it.
     """
 
     project: "AuthProject"
-
-    @t.final
-    def get_proof_types(self) -> tuple[type[AuthProof], ...]:
-        """The kinds it accepts, in the order of preference, the first the default."""
-        return tuple(verifier.get_proof_type() for verifier in self._get_verifiers())
 
     @t.final
     async def prove(
@@ -278,73 +292,77 @@ class BaseAuthProofGuard(Entity):
     ) -> None:
         # root and system have no session to prove, named, not any caller
         # without one, so that a caller of a service turns nothing off
-        if caller.is_root or await self._is_waived(caller):
+        if caller.is_root:
             return
-        verifiers = self._get_verifiers()
-        configured = [v for v in verifiers if await v.is_configured(caller)]
-        if not configured:
-            raise AuthProofNotConfiguredError.for_types(self.get_proof_types())
-        for verifier in configured:
-            if isinstance(proof, AuthSendCodeProof):
-                if verifier.get_proof_type() is proof.kind and isinstance(
-                    verifier, AuthSentProofVerifier
-                ):
-                    await verifier.send(caller, binding, operation)
-                    raise AuthProofCodeSentError.for_type(proof.kind)
-            elif isinstance(proof, verifier.get_proof_type()):
-                await verifier.verify(caller, proof, binding)
-                return
-        # a proof of another kind is no proof, not a wrong one
-        raise AuthProofRequiredError.for_types(
-            tuple(v.get_proof_type() for v in configured)
-        )
+        await self._prove(caller, operation, binding, proof)
 
     @abc.abstractmethod
-    async def _is_waived(self, caller: Caller) -> bool:
+    async def _prove(
+        self, caller: Caller, operation: str, binding: str, proof: AuthProof | None
+    ) -> None:
         raise NotImplementedError
-
-    def _get_verifiers(self) -> Sequence[AuthProofVerifier[t.Any]]:
-        return self.project.auth.step_up._get_verifiers()
 
 
 class AuthOpenGuard(BaseAuthProofGuard):
     """The default: nothing asked, whatever is given."""
 
     @t.override
-    async def _is_waived(self, caller: Caller) -> bool:
-        return True
-
-    @t.override
-    def _get_verifiers(self) -> Sequence[AuthProofVerifier[t.Any]]:
-        return ()
+    async def _prove(
+        self, caller: Caller, operation: str, binding: str, proof: AuthProof | None
+    ) -> None:
+        pass
 
 
 class AuthEveryCallGuard(BaseAuthProofGuard):
-    """A proof with every call."""
+    """
+    A proof with every call, of a kind among those of :meth:`_get_proof_types`,
+    the project's by default, checked by the verifier of its type, taken at
+    once: what the profile has set up is the client's to know.
+    """
 
     @t.override
-    async def _is_waived(self, caller: Caller) -> bool:
-        return False
+    async def _prove(
+        self, caller: Caller, operation: str, binding: str, proof: AuthProof | None
+    ) -> None:
+        kinds = self._get_proof_types()
+        if proof is None:
+            raise AuthProofRequiredError.for_types(kinds)
+        kind = proof.kind if isinstance(proof, AuthSendCodeProof) else type(proof)
+        verifier = self.project.auth.step_up.get_verifier(kind)
+        if kind not in kinds or verifier is None:
+            raise AuthProofRequiredError.for_types(kinds)
+        if not await verifier.is_configured(caller):
+            raise AuthProofNotConfiguredError.for_type(kind)
+        if isinstance(proof, AuthSendCodeProof):
+            if not isinstance(verifier, BaseAuthSentProofVerifier):
+                raise AuthProofRequiredError.for_types(kinds)
+            await verifier.send(caller, binding, operation)
+            raise AuthProofCodeSentError.for_type(kind)
+        await verifier.verify(caller, proof, binding)
+
+    def _get_proof_types(self) -> tuple[type[AuthProof], ...]:
+        return tuple(self.project.auth.step_up.get_verifiers())
 
 
-class AuthSignInGuard(BaseAuthProofGuard):
+class AuthSignInGuard(AuthEveryCallGuard):
     """
-    The setup of a proof: waived within ``SIGN_IN_SECONDS`` of the sign-in,
-    else a proof the profile has; with none, a sign-in again, as no proof is
-    there to give.
+    The setup of a proof: passed within ``SIGN_IN_SECONDS`` of the sign-in,
+    else by a proof the profile has; with none given, a sign-in again, the
+    client knowing by the profile that it has none to give.
     """
 
     SIGN_IN_SECONDS: t.ClassVar[float] = 300
 
     @t.override
-    async def _is_waived(self, caller: Caller) -> bool:
+    async def _prove(
+        self, caller: Caller, operation: str, binding: str, proof: AuthProof | None
+    ) -> None:
         sessions = self.project.auth.sessions
         if sessions.now - sessions.signed_in_at[caller.uid] < self.SIGN_IN_SECONDS:
-            return True
-        for verifier in self._get_verifiers():
-            if await verifier.is_configured(caller):
-                return False
-        raise AuthSignInRequiredError(caller.uid)
+            return
+        if proof is None:
+            raise AuthSignInRequiredError(caller.uid)
+        await super()._prove(caller, operation, binding, proof)
 
 
 # -- the mechanism ------------------------------------------------------------
@@ -352,46 +370,68 @@ class AuthSignInGuard(BaseAuthProofGuard):
 
 class AuthStepUpUnit(Unit):
     """
-    ``auth.step_up``: the guard of the project, :attr:`default`, and the kinds
-    it accepts, :meth:`_get_verifiers`, in one place.
+    ``auth.step_up``, the container: the guards of the project, :attr:`default`
+    and its exceptions, whether a call asks a proof and how; beside them the
+    kinds of the project, its slots of verifiers, a kind a slot more; no
+    logic of a check.
     """
 
     default: Slot[BaseAuthProofGuard] = Slot(AuthOpenGuard)
+    setup = Slot(AuthSignInGuard)
+    password = Slot(AuthPasswordVerifier)
     project: "AuthProject"
 
-    def get_proof_types(self) -> tuple[type[AuthProof], ...]:
-        """What the metadata tells a client: none when the project asks none."""
-        return self.default.get_proof_types()
+    _verifiers: dict[type[AuthProof], BaseAuthProofVerifier[t.Any]]
 
-    def _get_verifiers(self) -> Sequence[AuthProofVerifier[t.Any]]:
-        return (self.project.auth.methods.password,)
+    def get_verifiers(self) -> dict[type[AuthProof], BaseAuthProofVerifier[t.Any]]:
+        """The kinds of the project by their types, which the metadata tells."""
+        try:
+            return self._verifiers
+        except AttributeError:
+            pass
+        self._verifiers = self._build_verifiers()
+        return self._verifiers
 
+    def get_verifier[ProofType: AuthProof](
+        self, kind: type[ProofType]
+    ) -> BaseAuthProofVerifier[ProofType] | None:
+        verifier: BaseAuthProofVerifier[ProofType] | None = self.get_verifiers().get(
+            kind
+        )
+        return verifier
 
-class AuthStepUpOwner(SlotsOwner, Entity):
-    """
-    A mixin of a unit owning protected operations: their guard is that of
-    :meth:`_get_proof_guard`, the project's unless the unit overrides it.
-    """
-
-    project: "AuthProject"
-
-    def _get_proof_guard(self) -> BaseAuthProofGuard:
-        return self.project.auth.step_up.default
+    def _build_verifiers(self) -> dict[type[AuthProof], BaseAuthProofVerifier[t.Any]]:
+        """Its slots of verifiers, in their order, as slots_iter of ingots."""
+        names: dict[str, None] = {}
+        for cls in reversed(type(self).__mro__):
+            for name, value in vars(cls).items():
+                if isinstance(value, Slot) and issubclass(
+                    value.cls, BaseAuthProofVerifier
+                ):
+                    names[name] = None
+        verifiers = [getattr(self, name) for name in names]
+        return {v.get_proof_type(): v for v in verifiers}
 
 
 class BaseAuthProvedOperation[ParametersType: AuthProvedParameters, ResultType](
     BaseOperation[ParametersType, ResultType]
 ):
     """
-    A protected operation: proved before it runs, whatever runs it, the
-    proof bound to the session, the operation and its parameters.
+    A protected operation, a wrapper of an operation as it is, of its hook
+    :meth:`_get_wrapped_cls`: proved, then the wrapped runs, created at the
+    place of the wrapper, its permissions and its body those it had; the
+    proof bound to the session, the operation and its parameters; by the
+    guard of :meth:`_get_proof_guard`, the project's, or another of
+    ``auth.step_up``, so that every guard of the project is in one place.
     """
 
-    parent: AuthStepUpOwner
+    project: "AuthProject"
+    _wrapped: BaseOperation[ParametersType, ResultType]
 
     @t.final
-    def get_proof_guard(self) -> BaseAuthProofGuard:
-        return self.parent._get_proof_guard()
+    @t.override
+    def _get_permissions(self) -> Permissions:
+        return self._get_wrapped().get_permissions()
 
     @t.final
     @t.override
@@ -399,10 +439,26 @@ class BaseAuthProvedOperation[ParametersType: AuthProvedParameters, ResultType](
         self, parameters: ParametersType, metadata: OperationMetadata
     ) -> ResultType:
         binding = self._get_binding(parameters, metadata)
-        await self.get_proof_guard().prove(
+        await self._get_proof_guard().prove(
             metadata.caller, self.full_name, binding, parameters.proof
         )
-        return await self._run_proved(parameters, metadata)
+        return await self._get_wrapped()._run(parameters, metadata)
+
+    @abc.abstractmethod
+    def _get_wrapped_cls(self) -> type[BaseOperation[ParametersType, ResultType]]:
+        raise NotImplementedError
+
+    def _get_proof_guard(self) -> BaseAuthProofGuard:
+        return self.project.auth.step_up.default
+
+    @t.final
+    def _get_wrapped(self) -> BaseOperation[ParametersType, ResultType]:
+        try:
+            return self._wrapped
+        except AttributeError:
+            pass
+        self._wrapped = create_entity(self._get_wrapped_cls(), self.parent, self.name)
+        return self._wrapped
 
     @t.final
     def _get_binding(
@@ -413,12 +469,6 @@ class BaseAuthProvedOperation[ParametersType: AuthProvedParameters, ResultType](
         bound = dataclasses.astuple(dataclasses.replace(parameters, proof=None))
         key = repr((metadata.caller.uid, self.full_name, bound))
         return hashlib.sha256(key.encode()).hexdigest()
-
-    @abc.abstractmethod
-    async def _run_proved(
-        self, parameters: ParametersType, metadata: OperationMetadata
-    ) -> ResultType:
-        raise NotImplementedError
 
 
 class AuthUnit(Unit):
@@ -445,12 +495,13 @@ __all__ = [
     "AuthProofNotConfiguredError",
     "AuthProofRefusedError",
     "AuthProofRequiredError",
-    "AuthProofVerifier",
-    "AuthStepUpOwner",
+    "AuthMailCodeVerifier",
+    "AuthPasswordVerifier",
+    "BaseAuthProofVerifier",
+    "BaseAuthSentProofVerifier",
     "AuthStepUpUnit",
     "AuthSendCodeProof",
     "AuthProject",
-    "AuthSentProofVerifier",
     "AuthSessions",
     "AuthSignInGuard",
     "AuthSignInRequiredError",

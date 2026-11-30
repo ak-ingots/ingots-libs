@@ -95,6 +95,16 @@ class SlotsOwner:
         raise NotImplementedError
 
 
+def create_entity[EntityType: Entity](
+    cls: type[EntityType], parent: SlotsOwner, name: str
+) -> EntityType:
+    """An entity under a parent, at a name, as the slots create theirs."""
+    entity = cls.__new__(cls)
+    entity._entity_set_place(parent._slots_get_parents(), name)
+    entity.__init__()  # type: ignore[misc]
+    return entity
+
+
 class BaseSlot[EntityType: Entity]:
     """
     The owner of the entities of an attribute: it creates them, by

@@ -72,9 +72,11 @@ How long they live, how many, who sees them, what is kept of them.
 
 ### 4. A fresh proof
 
-| # | Actor | Story | Needs | Status | Coverage |
-|---|---|---|---|---|---|
-| <a id="sessions-4-1"></a>4.1 | application | **An operation that touches the safety of a profile asks for a fresh proof: a credential given within the last minutes, in this session, or given again.**<br>• A session keeps when its user last proved who it is, `proved_at`, the sign-in first; an operation that requires a fresh proof refuses one older than its config, `AUTH_FRESH_PROOF_MAX_AGE`, by an error a client tells from the others, to ask the credential again, as OWASP asks before a change of a password, an email, a factor.<br>• The proof again by the methods of the profile, a password or a factor, in a flow of its own, as a sign-in in the session: it sets `proved_at` and opens nothing.<br>• The operations of the core taking it: a bind, an unbind ([methods.5.1](methods/README.md#methods-5-1)), a factor turned on, off, changed ([factors.1.6](methods/factors.md#factors-1-6)); the change of a password proves by the old one itself ([password.1.4](methods/password.md#password-1-4)). An application marks its own, a payment, by the same requirement.<br>• Example: given a fresh proof of 10 minutes, alice signed in an hour ago, when she binds an email, then she is asked her password, and after it the bind goes on. | [2.2](#sessions-2-2) | Draft | — |
+Moved to [the step-up](step-up.md): a protected operation takes a proof
+with its call, a code asked by the call itself; a window after
+the last proof is a strategy of the guard there, its own stories later
+([step-up.Q4](step-up.md#open-questions))
+(the user, 2026-11-25, 2026-11-28).
 
 ## Flows
 
@@ -231,7 +233,7 @@ run checks the token, the expiry and the permissions.
 | Spoofing | A stolen token. | Kept hashed by the server; idle and absolute limits; the user and the operator revoke; TLS by the transport. |
 | Tampering | A client gives the IP, a transport attribute. | The values of the client are checked by the source of the attributes; the transport ones come from the servicer only. |
 | Tampering | A token forged. | 256 random bits, nothing inside to forge, no signature to break. |
-| Spoofing | A token stolen, then the profile taken over by a change of its credentials. | A fresh proof for every change of a credential or an identifier ([4.1](#sessions-4-1)); the user told by mail ([3.8](#sessions-3-8)). |
+| Spoofing | A token stolen, then the profile taken over by a change of its credentials. | The change of a secret by the old one, a bind, an unbind, a factor proved every call ([step-up.1.3](step-up.md#step-up-1-3), [1.4](step-up.md#step-up-1-4)); the user told by mail ([3.8](#sessions-3-8)). |
 | Repudiation | "I did not sign in from there." | A session is kept after it closes, with its values, times, reason and who closed it. |
 | Information disclosure | A token in the logs, the cache, a dump. | `repr=False`, never logged; the cache and the storage key by the hash; no pickle. |
 | Information disclosure | The sessions of another user. | `list_own` lists those of the caller; the others need `CAN_LIST_ANY`. |

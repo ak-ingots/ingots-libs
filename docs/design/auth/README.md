@@ -54,7 +54,7 @@ implemented once built; the rest waits as drafts.
 |---|---|
 | [methods/](methods/README.md) | How a user proves who it is: the identifiers and the credentials, the methods, their protocols (sign-up, sign-in, bind) and toggles, the password they share, the second factors, a file each |
 | [sessions.md](sessions.md) | What a sign-in opens: the token, the attributes, the work in a session, the lifetime and the limit |
-| [step-up.md](step-up.md) | Step-up: what a protected operation asks beside the session, a proof with the call, a code the call asks; the guard and the kinds of the project in one place |
+| [step-up.md](step-up.md) | Step-up: what a protected operation asks beside the session, a proof with the call, a code the call asks; the guard and the kinds of the project in one place; the PIN |
 | [sign-out.md](sign-out.md) | How a session ends by a user or an operator, and a block |
 | [access.md](access.md) | What a caller may do: the permissions, the users and the groups |
 | [profile.md](profile.md) | What the auth knows of a user: the tags, the attributes, the permissions, and the profile a client sees; its version and history; its data by the GDPR |

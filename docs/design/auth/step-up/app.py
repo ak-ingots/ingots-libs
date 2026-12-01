@@ -13,6 +13,7 @@ from auth_stub import (
     AuthPasswordProof,
     AuthProof,
     AuthMailCodeVerifier,
+    AuthPinUnit,
     AuthStepUpUnit,
     AuthProject,
     AuthUnit,
@@ -110,44 +111,6 @@ class CmsPagesUnit(Unit):
     op_delete = Factory(ProvedDeletePageOperation)
 
 
-@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
-class SetUpParameters:
-    """A stand-in of the setup of a kind, its own story later."""
-
-
-class SetUpOperation(BaseOperation[SetUpParameters, None]):
-    @t.override
-    def _get_permissions(self) -> Permissions:
-        return Permissions()
-
-    @t.override
-    async def _run(
-        self, parameters: SetUpParameters, metadata: OperationMetadata
-    ) -> None:
-        pass
-
-
-@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
-class ProvedSetUpParameters(SetUpParameters):
-    proof: AuthProof | None = None
-
-
-class ProvedSetUpOperation(BaseAuthProvedOperation[ProvedSetUpParameters, None]):
-    """Of the auth: its guard by the sign-in, ``auth.step_up.setup``."""
-
-    @t.override
-    def _get_wrapped_cls(self) -> type[SetUpOperation]:
-        return SetUpOperation
-
-    @t.override
-    def _get_proof_guard(self) -> BaseAuthProofGuard:
-        return self.project.auth.step_up.setup
-
-
-class SetUpUnit(Unit):
-    op_set_up = Factory(ProvedSetUpOperation)
-
-
 # -- the application ----------------------------------------------------------
 
 
@@ -168,6 +131,7 @@ class AppStepUpUnit(AuthStepUpUnit):
     default = Slot(AuthEveryCallGuard)
     by_password = Slot(AppPasswordGuard)
     code = Slot(AuthMailCodeVerifier)
+    pin = Slot(AuthPinUnit)
 
 
 class AppAuthUnit(AuthUnit):
@@ -192,4 +156,3 @@ class AppProject(AuthProject):
     auth = Slot(AppAuthUnit)
     shop = Slot(ShopUnit)
     pages = Slot(AppCmsPagesUnit)
-    setup = Slot(SetUpUnit)

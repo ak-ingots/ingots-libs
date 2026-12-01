@@ -14,10 +14,13 @@ from app import (
     AppProject,
     ProvedDeletePageParameters,
     ProvedPayParameters,
-    ProvedSetUpParameters,
     ShopUnit,
 )
 from auth_stub import (
+    AuthPinInvalidError,
+    AuthPinProof,
+    AuthProofLockedError,
+    AuthProvedSetOwnPinParameters,
     AuthProofCodeSentError,
     AuthProofExpiredError,
     AuthSendCodeProof,
@@ -70,7 +73,7 @@ async def main() -> None:
     error = await expect(
         AuthProofRequiredError, run(pay, ProvedPayParameters(order_uid="o2"), ALICE)
     )
-    assert error.accepted == (AuthPasswordProof, AuthMailCodeProof)
+    assert error.accepted == (AuthPasswordProof, AuthMailCodeProof, AuthPinProof)
     wrong = AuthPasswordProof(password="wrong")
     await expect(
         AuthProofRefusedError,
@@ -124,7 +127,7 @@ async def main() -> None:
     error = await expect(
         AuthProofRequiredError, run(pay, ProvedPayParameters(order_uid="o6"), BOB)
     )
-    assert error.accepted == (AuthPasswordProof, AuthMailCodeProof)
+    assert error.accepted == (AuthPasswordProof, AuthMailCodeProof, AuthPinProof)
     error_nc = await expect(
         AuthProofNotConfiguredError,
         run(pay, ProvedPayParameters(order_uid="o6", proof=PASSWORD), BOB),
@@ -147,23 +150,67 @@ async def main() -> None:
         AuthProofRefusedError, auth.methods.password.change("alice", "s3cret", "x")
     )
 
-    # 1.7: the setup of a proof: by a fresh sign-in, else by a proof the
-    # profile has; with none, a sign-in again
-    set_up = project.setup.op_set_up
+    # 1.7, 3.1: the PIN set up by a fresh sign-in, else by a proof the
+    # profile has; with none given, a sign-in again; digits, 4 to 8
+    pin = auth.step_up.pin
+    set_pin = pin.op_set_own
     auth.sessions.sign_in(BOB)
-    await run(set_up, ProvedSetUpParameters(), BOB)
+    await run(set_pin, AuthProvedSetOwnPinParameters(pin="1357"), BOB)
+    assert await pin.is_configured(BOB)
     auth.sessions.now += 600
-    await expect(AuthSignInRequiredError, run(set_up, ProvedSetUpParameters(), BOB))
-    await expect(AuthSignInRequiredError, run(set_up, ProvedSetUpParameters(), ALICE))
+    await expect(
+        AuthSignInRequiredError,
+        run(set_pin, AuthProvedSetOwnPinParameters(pin="2468"), BOB),
+    )
     renewed = AuthPasswordProof(password="n3w-s3cret")
-    await run(set_up, ProvedSetUpParameters(proof=renewed), ALICE)
+    await run(set_pin, AuthProvedSetOwnPinParameters(pin="2468", proof=renewed), ALICE)
     auth.sessions.sign_in(BOB)
-    await run(set_up, ProvedSetUpParameters(), BOB)
+    await expect(
+        AuthPinInvalidError,
+        run(set_pin, AuthProvedSetOwnPinParameters(pin="12a4"), BOB),
+    )
+    by_pin = AuthPinProof(pin="2468")
+    await run(pay, ProvedPayParameters(order_uid="p1", proof=by_pin), ALICE)
+
+    # 3.2: changed by the old PIN, which then proves no more; deleted by it
+    await pin.change("alice", "2468", "8642")
+    await expect(
+        AuthProofRefusedError,
+        run(pay, ProvedPayParameters(order_uid="p2", proof=by_pin), ALICE),
+    )
+    by_new = AuthPinProof(pin="8642")
+    await run(pay, ProvedPayParameters(order_uid="p2", proof=by_new), ALICE)
+    await pin.delete("bob", "1357")
+    assert not await pin.is_configured(BOB)
+
+    # 3.3: locked after five wrong in a row, the right one refused then;
+    # set again after a sign-in
+    wrong_pin = AuthPinProof(pin="0000")
+    for _ in range(5):
+        await expect(
+            AuthProofRefusedError,
+            run(pay, ProvedPayParameters(order_uid="p3", proof=wrong_pin), ALICE),
+        )
+    await expect(
+        AuthProofLockedError,
+        run(pay, ProvedPayParameters(order_uid="p3", proof=by_new), ALICE),
+    )
+    auth.sessions.sign_in(ALICE)
+    await run(set_pin, AuthProvedSetOwnPinParameters(pin="8642"), ALICE)
+    await run(pay, ProvedPayParameters(order_uid="p3", proof=by_new), ALICE)
+
+    # 3.4: reset by an operator, its user sets a new one
+    pin.reset("alice")
+    assert not await pin.is_configured(ALICE)
 
     # 1.5: what a client learns before its form is sent: protected by the
     # field of its request, the kinds of the project by the metadata
     assert "proof" in ProvedPayParameters.__dataclass_fields__
-    assert tuple(auth.step_up.get_verifiers()) == (AuthPasswordProof, AuthMailCodeProof)
+    assert tuple(auth.step_up.get_verifiers()) == (
+        AuthPasswordProof,
+        AuthMailCodeProof,
+        AuthPinProof,
+    )
     assert tuple(plain.auth.step_up.get_verifiers()) == (AuthPasswordProof,)
 
 

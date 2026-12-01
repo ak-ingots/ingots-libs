@@ -14,6 +14,7 @@ import typing as t
 
 from ingots_stub import (
     BaseOperation,
+    Factory,
     Caller,
     Entity,
     OperationMetadata,
@@ -38,6 +39,11 @@ class AuthProof:
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
 class AuthPasswordProof(AuthProof):
     password: str = dataclasses.field(repr=False)
+
+
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class AuthPinProof(AuthProof):
+    pin: str = dataclasses.field(repr=False)
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
@@ -125,6 +131,14 @@ class AuthProofNotConfiguredError(Exception):
 
 class AuthProofRefusedError(Exception):
     """A wrong proof: the session stays, the client asks again."""
+
+
+class AuthProofLockedError(Exception):
+    """A kind locked after its failures: set it again, or prove by another."""
+
+
+class AuthPinInvalidError(Exception):
+    """A PIN out of its policies: digits alone, 4 to 8 of them."""
 
 
 class AuthSignInRequiredError(Exception):
@@ -471,6 +485,105 @@ class BaseAuthProvedOperation[ParametersType: AuthProvedParameters, ResultType](
         return hashlib.sha256(key.encode()).hexdigest()
 
 
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class AuthSetOwnPinParameters:
+    pin: str = dataclasses.field(repr=False)
+
+
+class AuthSetOwnPinOperation(BaseOperation[AuthSetOwnPinParameters, None]):
+    """Sets the PIN of the caller, as it is; its wrapper proves it."""
+
+    parent: "AuthPinUnit"
+
+    @t.override
+    def _get_permissions(self) -> Permissions:
+        return Permissions()
+
+    @t.override
+    async def _run(
+        self, parameters: AuthSetOwnPinParameters, metadata: OperationMetadata
+    ) -> None:
+        self.parent.set(metadata.caller.uid, parameters.pin)
+
+
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class AuthProvedSetOwnPinParameters(AuthSetOwnPinParameters):
+    proof: AuthProof | None = None
+
+
+class AuthProvedSetOwnPinOperation(
+    BaseAuthProvedOperation[AuthProvedSetOwnPinParameters, None]
+):
+    """The setup of a kind: proved by ``auth.step_up.setup``."""
+
+    @t.override
+    def _get_wrapped_cls(self) -> type[AuthSetOwnPinOperation]:
+        return AuthSetOwnPinOperation
+
+    @t.override
+    def _get_proof_guard(self) -> BaseAuthProofGuard:
+        return self.project.auth.step_up.setup
+
+
+# -- the PIN: a kind born of the step-up, its unit its verifier --------------
+
+
+class AuthPinUnit(BaseAuthProofVerifier[AuthPinProof], Unit):
+    """
+    ``auth.step_up.pin``, taken by a project in a slot: its secrets, here in
+    memory, the count of their failures, locked over ``MAX_FAILURES``.
+    """
+
+    MAX_FAILURES: t.ClassVar[int] = 5
+    op_set_own = Factory(AuthProvedSetOwnPinOperation)
+    LENGTHS: t.ClassVar[range] = range(4, 9)
+
+    def __init__(self) -> None:
+        self.secrets: dict[str, str] = {}
+        self.failures: dict[str, int] = {}
+
+    @t.override
+    def get_proof_type(self) -> type[AuthPinProof]:
+        return AuthPinProof
+
+    @t.override
+    async def is_configured(self, caller: Caller) -> bool:
+        return caller.uid in self.secrets
+
+    @t.override
+    async def verify(self, caller: Caller, proof: AuthPinProof, binding: str) -> None:
+        await self.check(caller.uid, proof.pin)
+
+    async def check(self, uid: str, pin: str) -> None:
+        if self.failures.get(uid, 0) >= self.MAX_FAILURES:
+            raise AuthProofLockedError(uid)
+        if self.secrets.get(uid) != pin:
+            self.failures[uid] = self.failures.get(uid, 0) + 1
+            raise AuthProofRefusedError("the PIN")
+        self.failures.pop(uid, None)
+
+    def set(self, uid: str, pin: str) -> None:
+        """Its setup proved by ``auth.step_up.setup``, by its operation."""
+        if not pin.isdigit() or len(pin) not in self.LENGTHS:
+            raise AuthPinInvalidError(uid)
+        self.secrets[uid] = pin
+        self.failures.pop(uid, None)
+
+    async def change(self, uid: str, old: str, new: str) -> None:
+        """Proved by the old PIN itself, as the password by the old one."""
+        await self.check(uid, old)
+        self.set(uid, new)
+
+    async def delete(self, uid: str, pin: str) -> None:
+        await self.check(uid, pin)
+        del self.secrets[uid]
+
+    def reset(self, uid: str) -> None:
+        """By an operator: the PIN dropped, never set by it."""
+        self.secrets.pop(uid, None)
+        self.failures.pop(uid, None)
+
+
 class AuthUnit(Unit):
     methods = Slot(AuthMethodsUnit)
     sessions = Slot(AuthSessions)
@@ -497,6 +610,10 @@ __all__ = [
     "AuthProofRequiredError",
     "AuthMailCodeVerifier",
     "AuthPasswordVerifier",
+    "AuthPinInvalidError",
+    "AuthPinProof",
+    "AuthPinUnit",
+    "AuthProofLockedError",
     "BaseAuthProofVerifier",
     "BaseAuthSentProofVerifier",
     "AuthStepUpUnit",

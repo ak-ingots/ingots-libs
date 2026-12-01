@@ -54,6 +54,7 @@ client handles them all, sends the same call again, the form never lost:
 | `PROOF_EXPIRED` | a code too old, or tried out | asks a new code, `send_code` again | the code gone |
 | `PROOF_NOT_CONFIGURED` | a proof of a kind the profile has not set up; `kind` | reads the profile again, leads to the setup ([1.6](#step-up-1-6)) | nothing |
 | `SIGN_IN_REQUIRED` | the setup asks a fresh sign-in ([1.7](#step-up-1-7)) | signs in again | nothing |
+| `PROOF_LOCKED` | a kind locked after its failures, a PIN; `kind` | leads to set it again, or to another kind ([3.3](#step-up-3-3)) | nothing |
 
 A client that sends what does not fit is refused, and reads the metadata
 and the profile again: the server takes the verifier of the type of the
@@ -108,6 +109,23 @@ stateDiagram-v2
     end note
 ```
 
+The PIN of a profile, a state kept in the storage:
+
+```mermaid
+stateDiagram-v2
+    [*] --> NotSet
+    NotSet --> Set: set, by a fresh sign-in or a proof it has
+    Set --> Locked: MAX_FAILURES wrong in a row
+    Locked --> Set: set again, by a fresh sign-in or another proof
+    Set --> NotSet: deleted by it, or reset by an operator
+    Locked --> NotSet: reset by an operator
+    note right of Set
+        changed by the old PIN, still Set;
+        a right PIN resets the count of
+        its failures
+    end note
+```
+
 ## Stories
 
 ### 1. The proof of an operation
@@ -120,7 +138,7 @@ stateDiagram-v2
 | <a id="step-up-1-4"></a>1.4 | end user | **I change a secret by the old one, whatever the proof of the project.**<br>• The change of the password by the old password ([password.1.4](methods/password.md#password-1-4)), of a secret of a kind by the old one: the old secret is the proof the change takes, not a protected operation; with no proof in the project, they ask it still.<br>• Example: given a project proving every call, when alice changes her password giving the old one, then no other proof is asked. | [password.1.4](methods/password.md#password-1-4) | Implemented | `test_password` |
 | <a id="step-up-1-5"></a>1.5 | client | **I know which proof to ask before my form is sent, and handle a refusal in one place.**<br>• An operation is protected when its request has the field `proof`: the contract tells it, not the metadata. The metadata ([auth.1.1](README.md#auth-1-1)) tells the kinds the project accepts, the keys of `auth.step_up.get_verifiers()`, in the order of preference, the first the default, whatever the guard of the project, as an operation may be proved by another guard; what a client sees of a profile tells which of them it has set up: the form asks the proof with its fields, and the call goes once; with none set up, the form tells the user to set one up before the call ([1.6](#step-up-1-6)).<br>• An operation proved otherwise ([1.3](#step-up-1-3)) is not in the metadata: the client asks the default, and `PROOF_REQUIRED` tells the kinds of its guard; an exception is rare, its refusal once.<br>• A refusal is an error, not a second shape of the answer: an RPC answers its result or an error, as ever, `ProofRequired`, `ProofCodeSent` in the details of the status of gRPC, of the body of the 403 over HTTP; a wrapper of the transport catches it, asks the user, sends the same call again, and the code that called gets its typed result. A protected operation unprotected before breaks no client: an old one gets an error it can tell.<br>• The contract: `ingot_auth.api.step_up.v1.Proof`, a `oneof` of the kinds and `send_code`, a field of the request of a protected operation alone, of the auth or of any addon or application, added when the operation is protected, a change that breaks nothing in proto3. The transport maps a field of the `oneof` to its dataclass and back, the one place that knows the names. | [1.2](#step-up-1-2) | Implemented | `test_step_up` |
 | <a id="step-up-1-6"></a>1.6 | end user | **I have none of the proofs the project accepts, and I am led to set one up.**<br>• What a client sees of a profile: which kinds it has set up, never more; with the metadata, the kinds of the project, it leads the user to the setup before the call, at the form, so that no one is asked for a secret they have not.<br>• A proof of a kind the profile has not set up, a client that did not read the profile again, is refused by `PROOF_NOT_CONFIGURED`, its details telling the `kind`; the client reads the profile again and leads to the setup, then sends the call again.<br>• Example: given a project accepting the password and a code by mail, and bob signed up by Google, with neither, when he opens the form of a payment, then he is led to set one up; a client that sends his password all the same is refused, told the password is not set up. | [1.2](#step-up-1-2) | Implemented | `test_step_up` |
-| <a id="step-up-1-7"></a>1.7 | end user | **I set up a proof by a fresh sign-in, as no proof is there to give.**<br>• The setup of a kind is protected by `AuthSignInGuard`: waived within `AUTH_STEP_UP_SIGN_IN_SECONDS` of the sign-in, by the password, by the provider again (`prompt=login` of OIDC); past it, a proof the profile has, as every call; with none given, `SIGN_IN_REQUIRED`, the client knowing by the profile that it has none to give, signing the user in again, the session kept.<br>• So a stolen token sets up no proof of its own: it took a sign-in or a proof the thief has not.<br>• Example: given bob signed up by Google an hour ago, with no proof, when he sets one up, then he is asked to sign in again; he does, and sets it up. | [1.6](#step-up-1-6), [sessions.2.2](sessions.md#sessions-2-2) | Draft | — |
+| <a id="step-up-1-7"></a>1.7 | end user | **I set up a proof by a fresh sign-in, as no proof is there to give.**<br>• The setup of a kind is protected by `AuthSignInGuard`: waived within `AUTH_STEP_UP_SIGN_IN_SECONDS` of the sign-in, by the password, by the provider again (`prompt=login` of OIDC); the sign-in the opening of the session, kept by it; past it, a proof the profile has, as every call; with none given, `SIGN_IN_REQUIRED`, the client knowing by the profile that it has none to give, signing the user in again, the session kept.<br>• So a stolen token sets up no proof of its own: it took a sign-in or a proof the thief has not.<br>• Example: given bob signed up by Google an hour ago, with no proof, when he sets one up, then he is asked to sign in again; he does, and sets it up. | [1.6](#step-up-1-6), [sessions.2.2](sessions.md#sessions-2-2) | Implemented | unit |
 | <a id="step-up-1-8"></a>1.8 | operator | **I run the commands of the auth in the container of the application, and no proof is asked: the container is the trust.**<br>• Who holds the container holds the code, the configs, the storage: a proof asked there guards nothing, a line of Python goes round it. The command line in the container runs as `root` ([1.1](#step-up-1-1)), waived; what it does is recorded, by the caller, as ever ([activity.1.1](activity.md#activity-1-1)).<br>• A command line out of the container, on the laptop of an admin, calling the API, is a client as any ([1.5](#step-up-1-5)): its wrapper asks the proof and sends the call again, its user an end user.<br>• Example: given the project proving every call, when the operator removes bob from the admins on the command line of the container, then no proof is asked, and the record tells the operator did. | [1.1](#step-up-1-1) | Implemented | `test_step_up` |
 
 ### 2. A code asked by the call
@@ -135,6 +153,25 @@ bound to it, and the message tells what the user confirms, nothing else.
 |---|---|---|---|---|---|
 | <a id="step-up-2-1"></a>2.1 | end user | **My call asks a code, it comes for that call, and proves it alone.**<br>• The call with `proof: AuthSendCodeProof(kind=...)`, the kind the profile has set up: the guard has the kind send its code, `BaseAuthSentProofVerifier.send()`, bound to the hash of the session, the full name of the operation and its parameters without the proof, computed by the server of the parameters, not of the request, the same over any transport; it answers `PROOF_CODE_SENT`, a step, not a failure, its details telling the kind.<br>• The message tells the operation, "the code to pay the order o4"; the same call with the code proves it, the kind finding the code by the hash computed again; a code of another call, of other parameters, is refused, `PROOF_REFUSED`.<br>• Example: given alice paying the order o4, when her call asks a code by mail, then a mail tells her it is for the payment of o4; the code pays o4, and refuses o5. | [1.2](#step-up-1-2) | Draft | — |
 | <a id="step-up-2-2"></a>2.2 | end user | **A code too old, or tried out, I ask again.**<br>• A code past its life or its attempts is refused by `PROOF_EXPIRED`, so that the client asks a new one, the same call with `send_code`, not the same code again; a code used once is gone. How long a code lives, how many attempts, how many sends a profile has, are of its kind ([Q1](#open-questions)).<br>• Example: given a code sent ten minutes ago, its life five, when alice gives it, then she is told it expired, and asks a new one. | [2.1](#step-up-2-1) | Draft | — |
+
+### 3. The PIN
+
+A second secret of the profile, short, digits: a kind of a proof born of the
+step-up, with no other owner, so that its unit is its verifier too,
+`auth.step_up.pin`, no adapter: its secret, its policies, its operations, its
+lock. Not a factor of a sign-in: of the same category as the password,
+knowledge, it signs no one in and counts for no MFA. Kept as its hash by the
+hashers of the password, salted and costly, as ten thousand PINs of four
+digits are tried in no time once a hash leaks; being short, it holds by the
+limit of its failures, counted by the profile, not by the session.
+
+| # | Actor | Story | Needs | Status | Coverage |
+|---|---|---|---|---|---|
+| <a id="step-up-3-1"></a>3.1 | end user | **I set my PIN, apart from my password, and my profile tells it set up.**<br>• A project takes it in a slot of its step-up, `pin = Slot(AuthPinUnit)`; the core declares none, its metadata telling no PIN then.<br>• Digits alone, of the length its policies tell, 4 to 8 by default, `policies_set` of the PIN, as the password has its own ([password.2.1](methods/password.md#password-2-1)); the metadata tells them, in the kind `pin` of its `step_up`, so that a form checks before the call.<br>• Hashed by the hasher of its slot `hasher`, scrypt of the password by default ([password.1.6](methods/password.md#password-1-6)), verified in constant time; a hasher replaced verifies the old hashes no more, their users set their PINs again. Kept by the storage of the profiles, `pins`, with the count of its failures.<br>• `auth.grp_signed_in` grants the management of the own PIN, as the kinds of the project tell it, `get_signed_in_permissions()`: the group knows no slot of a project.<br>• Its setup is protected by `auth.step_up.setup`, `AuthSignInGuard` ([1.7](#step-up-1-7)): within minutes of the sign-in, else a proof the profile has; a PIN set again over one locked takes the same.<br>• The callers of the profile forgotten, its step-up in the profile changed, its hash too; recorded in the activity log ([activity.1.1](activity.md#activity-1-1)), the PIN never in it.<br>• Example: given bob signed up by the code of his email a minute ago, with no password, when he sets his PIN, then his profile tells `pin` set up, and a deletion asks it. | [1.7](#step-up-1-7) | Implemented | `test_step_up` |
+| <a id="step-up-3-2"></a>3.2 | end user | **I change my PIN by the old one, or delete it by it.**<br>• The old PIN is the proof the change takes, as the old password is ([1.4](#step-up-1-4)): no guard of the project asked; a wrong one counted as a failure of a proof, a locked one refused.<br>• Deleted, the profile tells it no more; the callers forgotten; recorded.<br>• Example: given alice with a PIN, when she changes it giving the old one, then the next deletion takes the new one, and the old is refused. | [3.1](#step-up-3-1) | Implemented | unit |
+| <a id="step-up-3-3"></a>3.3 | application | **A PIN guessed is locked after a few failures, so that its few digits hold.**<br>• The failures counted by the profile, in the storage, whatever the session or the client, `AUTH_STEP_UP_PIN_MAX_FAILURES`, 5 by default; over them the PIN is locked: a proof by it refused by `PROOF_LOCKED`, which a client tells from a wrong one, `PERMISSION_DENIED` still, the session kept.<br>• A right PIN resets the count; the lock recorded, and told by the profile, its kind `pin` locked, so that the client leads to set it again ([3.1](#step-up-3-1)) or to another kind.<br>• Example: given alice with a PIN, when five wrong PINs are given for her deletions, then the sixth, right, is refused as locked; she sets her PIN again after a sign-in, and proves by it. | [3.1](#step-up-3-1) | Implemented | unit |
+| <a id="step-up-3-4"></a>3.4 | operator | **I reset the PIN of a profile, so that its user sets a new one.**<br>• By the flag `CAN_RESET` of `auth.step_up.pin`, granted by a group of the operators, over gRPC `ResetPin`, on the command line `auth step-up pin reset <uid>`, as `root`, its group of commands joined by the project with the PIN; the PIN dropped, never set by the operator; recorded, the callers forgotten.<br>• Example: given alice locked out of her PIN, when the operator resets it, then her profile tells no PIN, and she sets a new one. | [3.1](#step-up-3-1), [access.2.1](access.md#access-2-1) | Implemented | `test_step_up` |
+| <a id="step-up-3-5"></a>3.5 | client | **I set, change and delete the PIN of my user, and prove by it, over gRPC and HTTP.**<br>• The kind of the contract: `PinProof { pin }`, the field `pin` of the `oneof` of `Proof`.<br>• The service `ingot_auth.api.step_up.pin.v1.Pin`: `SetOwnPin(pin, proof)`, `ChangeOwnPin(old, new)`, `DeleteOwnPin(pin)`, `ResetPin(profile_uid)`; over HTTP `POST /v1/ownPin:set`, `:change`, `:delete`, the operator's over gRPC alone.<br>• The metadata, its kind `pin` with its policy, the lengths; the profile, its kind `pin` set up, and whether it is locked.<br>• A PIN out of its policy refused by `PIN_INVALID`, `INVALID_ARGUMENT`, the policies broken told. | [3.1](#step-up-3-1)–[3.4](#step-up-3-4), [1.5](#step-up-1-5) | Implemented | `test_step_up` |
 
 ## Flows
 
@@ -294,9 +331,19 @@ class AuthEveryCallGuard(BaseAuthProofGuard):      # a proof every call, by its 
     def _get_proof_types(self) -> tuple[type[AuthProof], ...]: ...  # the project's
 class AuthSignInGuard(AuthEveryCallGuard): ...     # the setup of a kind
 
+# the PIN: a kind born of the step-up, its unit its verifier, no adapter
+class AuthPinUnit(BaseAuthProofVerifier[AuthPinProof], OperationsOwner, Unit):
+    hasher = Slot(AuthScryptPasswordHasher)             # one of the password
+    policies_set = AuthPinSetPolicies(AuthPinDigitsPolicy, AuthPinLengthPolicy)
+    op_set_own = Factory(AuthProvedSetOwnPinOperation)  # by auth.step_up.setup
+    op_change_own = Factory(AuthChangeOwnPinOperation)  # by the old PIN
+    op_delete_own = Factory(AuthDeleteOwnPinOperation)  # by the PIN
+    op_reset = Factory(AuthResetPinOperation)           # an operator, CAN_RESET
+
 # the container of the feature: no logic of a check
 class AuthStepUpUnit(Unit):
     default: Slot[BaseAuthProofGuard] = Slot(AuthOpenGuard)  # the guards
+    setup = Slot(AuthSignInGuard)                            # the setup of a kind
     password = Slot(AuthPasswordVerifier)                    # the kinds, beside
     def get_verifiers(self) -> Mapping[type[AuthProof], BaseAuthProofVerifier[t.Any]]: ...
     def get_verifier[P: AuthProof](self, kind: type[P]) -> BaseAuthProofVerifier[P] | None: ...
@@ -455,9 +502,10 @@ the kinds open, a kind of a contrib a subclass more.
 
 ## Open questions
 
-1. The kinds, each its own stories: the password, a PIN, a code of an
-   authenticator app, a code by mail or SMS ([factors](methods/factors.md)),
-   the setup, the change, the lock of each.
+1. The kinds, each its own stories, as the PIN has ([3](#3-the-pin)): a
+   code of an authenticator app, a code by mail or SMS
+   ([factors](methods/factors.md)), the setup, the change, the lock of each;
+   the mails of the changes of a PIN, as of the password.
 2. A passkey, WebAuthn: its signature over a challenge the call asks,
    the binding in it; a kind the server sends whose "code" is a challenge.
 3. A sign-in as a protected operation of its own: its second factor the
@@ -479,9 +527,15 @@ the kinds open, a kind of a contrib a subclass more.
    the errors, `Proof` of the contract and its mapping, the kinds in the
    metadata ([1.1](#step-up-1-1)–[1.6](#step-up-1-6)),
    the password a kind; its first consumer an operation of the game
-   protected in a scenario.
-2. The setup of a kind: `AuthSignInGuard`, the time of the sign-in in the
-   session ([1.7](#step-up-1-7)).
+   protected in a scenario. Built: ingot-auth #116, #117, #118; the
+   deletions of the registries protected.
+2. The setup of a kind and the PIN: `AuthSignInGuard`, the time of the
+   sign-in the opening of the session ([1.7](#step-up-1-7)); `AuthPinUnit`,
+   its storage, memory and MongoDB, its policies and lock, the error
+   `PROOF_LOCKED` ([3.1](#step-up-3-1)–[3.4](#step-up-3-4)); then its
+   contract and transports, the kind `pin` in the metadata and the profile
+   ([3.5](#step-up-3-5)); then the game and the site set a PIN and prove by
+   it. Built: ingot-auth #119, #120, #121.
 3. A code asked by the call: `AuthSendCodeProof`, the binding,
    `PROOF_CODE_SENT`, `PROOF_EXPIRED` ([2.1](#step-up-2-1),
    [2.2](#step-up-2-2)), with its first kind.

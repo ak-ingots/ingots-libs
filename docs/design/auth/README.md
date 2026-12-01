@@ -59,6 +59,7 @@ implemented once built; the rest waits as drafts.
 | [access.md](access.md) | What a caller may do: the permissions, the users and the groups |
 | [profile.md](profile.md) | What the auth knows of a user: the tags, the attributes, the permissions, and the profile a client sees; its version and history; its data by the GDPR |
 | [activity.md](activity.md) | What changed, by whom and when: the activity log of the auth, read by the auditors |
+| [archive.md](archive.md) | The history in slices of time: the log and the closed sessions, the slicing the application picks, the search slice by slice, the drop of the oldest |
 | [examples/game.md](examples/game.md) | The example of an application of the auth, `examples/game` of ingot-auth: the backend of a game, its scenarios proving the stories end to end, the column `Coverage` |
 
 ## The concept

@@ -6,7 +6,7 @@ closed sessions grow without end ([the threats of the sessions](sessions.md#thre
 time, so that a search reads one slice and the operator deletes the old ones
 or keeps them in a cold store of its own (the user, 2026-12-01).
 
-- Status: Draft
+- Status: Built, but the export (3.1), out of the library
 - Packages: ingot-auth (the storage facades, the memory and MongoDB
   storages, the operations, the CLI and gRPC)
 - Date: 2026-12-01
@@ -32,25 +32,30 @@ or keeps them in a cold store of its own (the user, 2026-12-01).
   the slicing touches none of the old ones.
 - **The slices are a unit** of the tree under each archive,
   `auth.activities.slices` and `auth.sessions.slices`, as the commands follow
-  the tree (ADR 0020): its slicing, its list, its deletion, a domain of
-  permissions of its own, so that the right to delete stands apart.
-- **The slicing is a strategy** in the slot `slicing` of each unit of slices, which
-  the application picks, as it picks the lifetime of the sessions: by the
+  the tree (ADR 0020): its list, its deletion, a domain of permissions of
+  its own, so that the right to delete stands apart.
+- **The slicing is a strategy** in the slot `slicing` of the storage of each
+  archive, which the application picks in the class of its storage, as it
+  picks the lifetime of the sessions: by the
   day, the ISO week, the month, the year, or its own. It tells the period
   that holds a moment, aligned on the calendar in UTC; a slice is cut of it
   from the end of the last one if that is later. A change of the strategy in
   the code takes the next slice: the first of the new one may be a part of
   its period. No slicing by size, nothing automatic but the calendar (the
   user, 2026-12-01).
-- **The storage cuts the slices itself**, no job of a schedule: on the start
-  of a process the slice of now, and on a write the next one once the last
-  ends within `AUTH_ARCHIVE_AHEAD`, a day by default; never in the
-  transaction of the caller, so that a transaction never meets a slice cut
-  after it began (MongoDB refuses a write into a collection created after
-  the start of its transaction). Two processes cutting the same slice at
-  once: the second takes the first's. After a pause longer than a slice the
-  first write cuts the slice of its moment: the one case a transaction may
-  meet a fresh slice, retried by its caller, as any `TransientTransactionError`.
+- **The storage cuts the slices itself, before a transaction begins**, no
+  job of a schedule: `AuthStorage.begin()` prepares each archive, the slice
+  of now and the next one once the last ends within `AHEAD` of the facade,
+  a day, so that a transaction never meets a slice cut after it began
+  (MongoDB refuses a write into a collection created after the start of its
+  transaction). The registry known by the process, the check reads nothing;
+  a slice missing, the registry read again, another process may have cut
+  it, then cut: a node of any age, after a pause of any length, cuts before
+  its transaction, the DDL in its request once a period at most. Two
+  processes cutting the same slice at once: the second takes the first's. A
+  write out of a transaction cuts its slice if it has to (the user,
+  2026-12-02: the slicing of the unit moved to the storage, the first build
+  meeting the conflict of MongoDB on every first transaction).
 - **A search reads one slice**, the newest first; the next slice the caller
   asks, so that the cost of a call is bounded, and the depth is paid by who
   needs it: "no live sessions; search in the archive of November? further?"
@@ -76,7 +81,7 @@ or keeps them in a cold store of its own (the user, 2026-12-01).
 stateDiagram-v2
     direction LR
     [*] --> Ahead: cut ahead
-    [*] --> Current: cut on a write after a pause
+    [*] --> Current: cut before a transaction, after a pause
     Ahead --> Current: its since passes
     Current --> Ended: its until passes
     Ended --> Ended: exported by the operator
@@ -89,42 +94,45 @@ stateDiagram-v2
 
 | # | Actor | Story | Needs | Status | Coverage |
 |---|---|---|---|---|---|
-| <a id="archive-1-1"></a>1.1 | application | **I pick how the log and the closed sessions are sliced: by the day, the week, the month, the year, or my own way; a change of it takes the next slice.**<br>• The slot `slicing` of `auth.activities.slices` and of `auth.sessions.slices`, `BaseAuthSlicing`, its hooks the start of the period of a moment and its end: `AuthDailySlicing`, `AuthWeeklySlicing` (ISO, from Monday), `AuthMonthlySlicing`, `AuthYearlySlicing`. No default.<br>• Given monthly slices, December and January cut, when the code moves to daily on the 15th of January, then January stays a month, the 1st of February is a day; when it moves on to weekly on the 3rd, the rest of the week from the 3rd is one slice, the next a whole week. | — | Draft | — |
-| <a id="archive-1-2"></a>1.2 | author of a storage | **I keep a slice as my storage does best; the core tells me which slice a record goes to and when to cut one.**<br>• The facade of an archive, `BaseAuthArchiveStorage[RecordType, QueryType]`, final: `cut()`, `get_slices()`, `append()`, `find()`, `delete()`; the hooks of a storage: `_get_slices()`, `_add_slice()` never in the transaction of the caller and taking one cut meanwhile, `_append()`, `_find()` of a typed query, `_delete()`.<br>• The contract tests of an archive, run by every storage.<br>• MongoDB: a collection a slice, its indexes; the registry a collection, `auth_slices`, a unique index over the archive and `since`; `count` by `estimated_document_count()`. | 1.1 | Draft | — |
-| <a id="archive-1-3"></a>1.3 | operator | **I list the slices of the log or of the closed sessions, the newest first: their bounds, how many records, where the storage keeps each.**<br>• `op_list` of `auth.activities.slices` and of `auth.sessions.slices`, by their flag `CAN_LIST`, granted by `auth.activities.grp_auditors` and `auth.sessions.grp_admins`; `auth activities slices list`, `auth sessions slices list`; gRPC `ListSlices` of a service of each.<br>• No `create`: the storage alone cuts them ([1.2](#archive-1-2)). | 1.2 | Draft | — |
+| <a id="archive-1-1"></a>1.1 | application | **I pick how the log and the closed sessions are sliced: by the day, the week, the month, the year, or my own way; a change of it takes the next slice.**<br>• The slot `slicing` of the storage of the archive, `BaseAuthSlicing`, its hooks the start of the period of a moment and its end: `AuthDailySlicing`, `AuthWeeklySlicing` (ISO, from Monday), `AuthMonthlySlicing`, `AuthYearlySlicing`. No default: `slicing = Slot(AuthMonthlySlicing)` of a class of `AuthMongoDbActivitiesStorage`.<br>• Given monthly slices, December and January cut, when the code moves to daily on the 15th of January, then January stays a month, the 1st of February is a day; when it moves on to weekly on the 3rd, the rest of the week from the 3rd is one slice, the next a whole week. | — | Implemented | unit |
+| <a id="archive-1-2"></a>1.2 | author of a storage | **I keep a slice as my storage does best; the core tells me which slice a record goes to and when to cut one.**<br>• The facade of an archive, `BaseAuthArchiveStorage[RecordType, QueryType]`, final: `prepare()`, which `begin()` calls, `get_slices()`, `append()`, `find()`, `delete()`; the hooks of a storage: `_get_slices()` of the registry, kept or read again, `_count()`, `_add_slice()` never in the transaction of the caller and taking one cut meanwhile, `_append()`, `_find()` of a typed query, `_delete()`.<br>• The contract tests of an archive, run by every storage.<br>• MongoDB: a collection a slice, its indexes; the registry a collection, `auth_slices`, a unique index over the archive and `since`; `count` by `estimated_document_count()`, for a listing alone. | 1.1 | Implemented | unit |
+| <a id="archive-1-3"></a>1.3 | operator | **I list the slices of the log or of the closed sessions, the newest first: their bounds, how many records, where the storage keeps each.**<br>• `op_list` of `auth.activities.slices` and of `auth.sessions.slices`, by their flag `CAN_LIST`, granted by `auth.activities.grp_auditors` and `auth.sessions.grp_admins`; `auth activities slices list`, `auth sessions slices list`; gRPC `ListSlices` of a service of each, `ingot_auth.api.activities.slices.v1`, `ingot_auth.api.sessions.slices.v1`.<br>• No `create`: the storage alone cuts them ([1.2](#archive-1-2)). | 1.2 | Implemented | `test_operator` |
 
 ### 2. The search
 
 | # | Actor | Story | Needs | Status | Coverage |
 |---|---|---|---|---|---|
-| <a id="archive-2-1"></a>2.1 | operator | **I search the open sessions of a profile, the live ones.**<br>• `op_list` of `auth.sessions` reads the hot sessions alone: `auth sessions list <uid>`, its `--closed` gone ([2.2](#archive-2-2)). | — | Draft | — |
-| <a id="archive-2-2"></a>2.2 | operator | **I search the closed sessions in one slice, of a profile or of all, the latest closed first; then the next slice, older, if I ask.**<br>• A session closing is moved from the hot ones into the slice of its `closed_at`, in the transaction of its closing: a sign-out, a revocation, a sweep a page at a time.<br>• `op_list_closed`, `AuthListClosedSessionsParameters(slice_uid=..., profile_uid=..., limit=...)`, the newest slice that began if none; `auth sessions list <uid> --slice 202611010000`; gRPC `ListClosedSessions`. A slice of nothing, `SLICE_NOT_FOUND`.<br>• It replaces the record of the sign-ins of [sessions.3.5](sessions.md#sessions-3-5), read slice by slice. | 1.3 | Draft | — |
-| <a id="archive-2-3"></a>2.3 | operator | **I search the log in one slice, the newest first, by its filters as now; then the next slice, older, if I ask.**<br>• `AuthListActivitiesParameters` takes `slice_uid`, the newest that began if none; `since` and `until` filter within it; `auth activities list --slice …`. A breaking change of [activity.1.3](activity.md#activity-1-3), which read the whole log ([ADR 0017](../../adr/0017-change-an-api-by-its-consumers.md)). | 1.3 | Draft | — |
+| <a id="archive-2-1"></a>2.1 | operator | **I search the open sessions of a profile, the live ones.**<br>• `op_list` of `auth.sessions` reads the hot sessions alone: `auth sessions list <uid>`, its `--closed` gone ([2.2](#archive-2-2)). | — | Implemented | `test_operator` |
+| <a id="archive-2-2"></a>2.2 | operator | **I search the closed sessions in one slice, of a profile or of all, the latest closed first; then the next slice, older, if I ask.**<br>• A session closing is moved from the hot ones into the slice of its `closed_at`, in the transaction of its closing, `AuthSessionsStorage.close()` by the hook `_take()` of the backend: a sign-out, a revocation, a sweep a page at a time; out of a transaction, the slice of its `closed_at` prepared first.<br>• `op_list_closed`, `AuthListClosedSessionsParameters(slice_uid=..., profile_uid=..., limit=...)`, the newest slice that began if none; `auth sessions list-closed [<uid>] --slice 202611010000`, a command of its own, as a command of ingots runs one operation; gRPC `ListClosedSessions`. A slice of nothing, `SLICE_NOT_FOUND`.<br>• It replaces the record of the sign-ins of [sessions.3.5](sessions.md#sessions-3-5), read slice by slice. | 1.3 | Implemented | `test_operator` |
+| <a id="archive-2-3"></a>2.3 | operator | **I search the log in one slice, the newest first, by its filters as now; then the next slice, older, if I ask.**<br>• `AuthListActivitiesParameters` takes `slice_uid`, the newest that began if none; `since` and `until` filter within it; `auth activities list --slice …`. A breaking change of [activity.1.3](activity.md#activity-1-3), which read the whole log ([ADR 0017](../../adr/0017-change-an-api-by-its-consumers.md)). A slice of nothing, `SLICE_NOT_FOUND`. | 1.3 | Implemented | `test_operator` |
 
 ### 3. The history
 
 | # | Actor | Story | Needs | Status | Coverage |
 |---|---|---|---|---|---|
 | <a id="archive-3-1"></a>3.1 | operator | **I export a slice to a cold store of mine by the tools of my storage, where the listing tells it is.**<br>• Out of the library: `location` of a slice, the collection of MongoDB, for `mongoexport`, `mongodump`. | 1.3 | Draft | — |
-| <a id="archive-3-2"></a>3.2 | operator | **I delete the oldest slice of the log or of the closed sessions, once it ended; the log tells who deleted what.**<br>• `op_delete` of the unit of slices, `AuthDeleteSliceParameters(slice_uid=...)`, its flag `CAN_DELETE`, granted by no group of the core: root on the command line, `auth activities slices delete 202612010000`, or a group of the application; gives the slice deleted, its bounds and count.<br>• Refused, `SLICE_NOT_DELETABLE`: a slice not the oldest, or not ended.<br>• A record `delete` of the unit of slices, the uid of the slice, its bounds and count in the context. | 3.1 | Draft | — |
+| <a id="archive-3-2"></a>3.2 | operator | **I delete the oldest slice of the log or of the closed sessions, once it ended; the log tells who deleted what.**<br>• `op_delete` of the unit of slices, `AuthDeleteSliceParameters(slice_uid=...)`, its flag `CAN_DELETE`, granted by no group of the core: root on the command line, `auth activities slices delete 202612010000`, or a group of the application; gives the slice deleted, its bounds and count.<br>• Refused, `SLICE_NOT_DELETABLE`: a slice not the oldest, or not ended.<br>• A record `delete` of the unit of slices, the uid of the slice, its bounds and count in the context, `AuthSliceDeleted`.<br>• gRPC `DeleteSlice` of each service `Slices`, `FAILED_PRECONDITION` for `SLICE_NOT_DELETABLE`; the storage drops the entry of the registry first, then the collection, so that no listing tells a slice whose records are gone. | 3.1 | Implemented | `test_operator` |
 
 ## Flows
 
-A write, the slice cut ahead out of its transaction:
+A transaction, its slices cut before it begins:
 
 ```mermaid
 sequenceDiagram
     participant Operation
+    participant Storage as AuthStorage
     participant Archive as Archive facade
-    participant Storage
-    Operation->>Archive: append(slicing, when, record)
-    Archive->>Archive: the slice of when, from the registry cached
-    alt the last slice ends within AUTH_ARCHIVE_AHEAD
-        Archive->>Storage: _add_slice(next), no transaction
-        Storage-->>Archive: added, or taken if cut meanwhile
+    participant Backend
+    Operation->>Storage: transaction()
+    Storage->>Archive: prepare(now)
+    Archive->>Archive: the slice of now, from the registry kept
+    alt none kept, or the last ends within AHEAD
+        Archive->>Backend: the registry read again
+        Archive->>Backend: _add_slice, no transaction, taken if cut meanwhile
     end
-    Archive->>Storage: _append(slice, record), in the transaction
-    Storage-->>Operation: written
+    Storage->>Backend: _begin()
+    Operation->>Archive: append(when, record)
+    Archive->>Backend: _append(slice, record), in the transaction
 ```
 
 An operator searching the history, slice by slice:
@@ -146,23 +154,24 @@ sequenceDiagram
 
 ## API sketch
 
-The application picks the slicing of each archive:
+The application picks the slicing of each archive, in its storage:
 
 ```python
-class AppActivitySlicesUnit(AuthActivitySlicesUnit):
+class AppActivitiesStorage(AuthMongoDbActivitiesStorage):
     slicing = Slot(AuthMonthlySlicing)
 
 
-class AppActivitiesUnit(AuthActivitiesUnit):
-    slices = Slot(AppActivitySlicesUnit)
-
-
-class AppSessionSlicesUnit(AuthSessionSlicesUnit):
+class AppClosedSessionsStorage(AuthMongoDbClosedSessionsStorage):
     slicing = Slot(AuthWeeklySlicing)
 
 
-class AppSessionsUnit(AuthSessionsUnit):
-    slices = Slot(AppSessionSlicesUnit)
+class AppSessionsStorage(AuthMongoDbSessionsStorage):
+    closed = Slot(AppClosedSessionsStorage)
+
+
+class AppStorage(AuthMongoDbStorage):
+    sessions = Slot(AppSessionsStorage)
+    activities = Slot(AppActivitiesStorage)
 ```
 
 A storage keeps the slices, the facade cutting them:
@@ -183,14 +192,15 @@ The operator:
 $ python -m app auth sessions list alice
 $ python -m app auth sessions slices list
 202612280000	2026-12-28T00:00:00+00:00	2027-01-04T00:00:00+00:00	1	auth_sessions_closed_202612280000
-$ python -m app auth sessions list alice --slice 202612280000
+$ python -m app auth sessions list-closed alice --slice 202612280000
 s1	alice	2026-12-30T00:00:00+00:00	2026-12-31T12:00:00+00:00	revoked
 $ python -m app auth activities slices delete 202612010000
 202612010000	2026-12-01T00:00:00+00:00	2027-01-01T00:00:00+00:00	1
 ```
 
-The prototype [archive](archive/) runs it: the slices cut on the start and
-ahead, a record and a closed session each in its slice, the search slice by
+The prototype [archive](archive/) runs it, the slicing in a unit as the
+design had it before the build moved it to the storage: the slices cut on
+the start and ahead, a record and a closed session each in its slice, the search slice by
 slice, a change of the slicing, the deletion of the oldest, refused to an
 auditor and to a slice not ended or not the oldest; mypy refuses a uid not a
 string, a slice changed, the query of another archive.
@@ -206,8 +216,8 @@ string, a slice changed, the query of another archive.
 
 ## Pre-mortem
 
-- *A transaction failed on a slice cut under it.* Cut ahead, out of the
-  transaction; after a pause, the first write alone, retried by its caller.
+- *A transaction failed on a slice cut under it.* Cut before it begins, by
+  the storage, whatever the age of the node or the pause.
 - *A slice is too large or too small.* The slicing changed in the code,
   from the next slice; the old ones as they were.
 - *Processes of skewed clocks cut slices of their own.* The registry is
@@ -247,8 +257,9 @@ string, a slice changed, the query of another archive.
 
 1. The archive of the log: the facade, the strategies, the storages in
    memory and in MongoDB, their contract; `ListSlices`, `ListActivities` by
-   a slice, their commands; the game reading a slice.
+   a slice, their commands; the game reading a slice. Built by
+   ingot-auth#125.
 2. The archive of the closed sessions: the hot ones apart, the move on
-   closing, `ListClosedSessions`, the commands.
+   closing, `ListClosedSessions`, the commands. Built by ingot-auth#126.
 3. The deletion: `op_delete` of both units of slices, its commands, its
-   record.
+   record. Built by ingot-auth#127.

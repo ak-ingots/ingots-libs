@@ -32,3 +32,4 @@ metadata, like the status: they may change in a record already accepted.
 | [0018](0018-check-a-slot-by-its-kind.md) | Check a slot declared again by its kind, an inherited one by its join | design | Proposed |
 | [0019](0019-compose-by-typed-projects.md) | Compose by typed slots and the typed projects of the parts | design | Proposed |
 | [0020](0020-keep-the-commands-in-the-domain-of-the-cli.md) | Keep the commands in the domain of the command line, as its tree goes | design | Proposed |
+| [0021](0021-keep-the-data-of-an-owner-apart.md) | Keep the data of an owner apart, ready for regions | design, storage | Proposed |

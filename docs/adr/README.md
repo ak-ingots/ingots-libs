@@ -33,3 +33,4 @@ metadata, like the status: they may change in a record already accepted.
 | [0019](0019-compose-by-typed-projects.md) | Compose by typed slots and the typed projects of the parts | design | Proposed |
 | [0020](0020-keep-the-commands-in-the-domain-of-the-cli.md) | Keep the commands in the domain of the command line, as its tree goes | design | Proposed |
 | [0021](0021-keep-the-data-of-an-owner-apart.md) | Keep the data of an owner apart, ready for regions | design, storage | Proposed |
+| [0022](0022-keep-the-callers-with-their-domains.md) | Keep the callers with their domains, the framework's anonymous bare | design | Proposed |

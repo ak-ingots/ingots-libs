@@ -10,8 +10,14 @@ or keeps them in a cold store of its own (the user, 2026-12-01).
 - Packages: ingot-auth (the storage facades, the memory and MongoDB
   storages, the operations, the CLI and gRPC)
 - Date: 2026-12-01
-- ADRs: 0004 (slots), 0005 and 0010 (contracts), 0012 (this process), 0015
-  (the activity log), 0017 (an API changed in one release)
+- ADRs: [0004](../../adr/0004-static-composition-with-typed-slots.md)
+  (slots), [0005](../../adr/0005-addons-ship-contract-tests.md) and
+  [0010](../../adr/0010-keep-contracts-under-testing.md) (contracts),
+  [0012](../../adr/0012-design-a-feature-before-building-it.md) (this
+  process), [0015](../../adr/0015-keep-an-activity-log-in-each-addon.md)
+  (the activity log),
+  [0017](../../adr/0017-change-an-api-by-its-consumers.md) (an API
+  changed in one release)
 
 ## The concept
 

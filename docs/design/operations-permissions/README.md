@@ -4,8 +4,13 @@
 - Packages: ingots (0.33.0, breaking); every addon with operations moves with
   it (ADR 0008), ingot-auth first
 - Date: 2026-11-09
-- ADRs: 0004 (slots), 0007 (layout and naming), 0008 (dependents), 0012
-  (this process); a new record for the suffixes of the classes, 0014
+- ADRs: [0004](../../adr/0004-static-composition-with-typed-slots.md)
+  (slots), [0007](../../adr/0007-code-layout-and-naming.md) (layout and
+  naming), [0008](../../adr/0008-move-dependents-along-the-tree.md)
+  (dependents),
+  [0012](../../adr/0012-design-a-feature-before-building-it.md) (this
+  process); a new record for the suffixes of the classes,
+  [0014](../../adr/0014-name-a-class-by-its-kind-or-its-role.md)
 
 ## Problem
 

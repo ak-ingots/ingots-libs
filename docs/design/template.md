@@ -3,7 +3,8 @@
 - Status: Draft | Proposed | Accepted | Built | Abandoned
 - Packages: the repositories it touches
 - Date: YYYY-MM-DD
-- ADRs: the records it follows or calls for
+- ADRs: the records it follows or calls for, each a link:
+  [0012](../../adr/0012-design-a-feature-before-building-it.md)
 
 A design comes before the code of a feature, as [ADR 0012](../adr/0012-design-a-feature-before-building-it.md)
 says. Fill the sections that apply and drop the rest; keep it short, a long

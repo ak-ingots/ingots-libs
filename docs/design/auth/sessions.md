@@ -40,9 +40,9 @@ stateDiagram-v2
 
 | # | Actor | Story | Needs | Status | Coverage |
 |---|---|---|---|---|---|
-| <a id="sessions-1-1"></a>1.1 | application | **I register the attributes a session keeps, each with its type and its source, and the presets a client gives them by; the client learns them from the metadata and gives their values with a sign-up.**<br>• An attribute keeps its type and its source once given: renaming keeps them, nothing changes them.<br>• The metadata gives a client the attributes whose source is the client, and the presets with their bindings; the others are not for it.<br>• A sign-up checks the values the client gives: an attribute unknown or not the client's, `AuthItemNotFoundError`; a value of another type, `AuthItemInvalidError`. They are kept in the record of the sign-up, as no session opens then.<br>• The values kept with a session come with it ([1.2](#sessions-1-2)). | — | Implemented | unit |
+| <a id="sessions-1-1"></a>1.1 | application | **I register the attributes a session keeps, each with its type and its source, and the presets a client gives them by; the client learns them from the metadata and gives their values with a sign-up.**<br>• An attribute keeps its type and its source once given: renaming keeps them, nothing changes them.<br>• The metadata gives a client the attributes whose source is the client, and the presets with their bindings; the others are not for it.<br>• A sign-up checks the values the client gives: an attribute unknown or not the client's, `AuthItemNotFoundError`; a value of another type, `AuthItemInvalidError`. They are kept in the record of the sign-up, as no session opens then.<br>• The values kept with a session come with it ([1.2](#sessions-1-2)).<br>• Superseded (the user, 2026-12-05): an attribute is code, a unit bound by a slot into a context, its place its domain; the registry, its presets and bindings go ([5.1](#sessions-5-1)). | — | Abandoned | unit |
 | <a id="sessions-1-2"></a>1.2 | client | **A sign-in gives me a token, once, that I send with each call.**<br>• The token is random, 256 bits, given once at the sign-in; the server keeps its hash, never the token: sha256, the token being random, a slow hash buying nothing (the user, 2026-11-05: "а там посмотрим").<br>• The session has an id of its own, public, shown in the list of the sessions ([3.2](#sessions-3-2)); the id never authenticates.<br>• The session keeps the values of its attributes, those of the client checked as on a sign-up ([1.1](#sessions-1-1)). | [1.1](#sessions-1-1), [methods.4.1](methods/README.md#methods-4-1) | Implemented | `test_nickname` |
-| <a id="sessions-1-3"></a>1.3 | transport | **I give the attributes of the transport, the IP, and the client cannot give them.**<br>• The values of the client are checked by the source of the attributes; the transport ones come from the servicer only ([Q1](#sessions-q1)).<br>• The start of a flow takes them by the names of their attributes, `transport_attr_values`, as a transport knows no ids, of an environment: the registry tells what is kept, under the ids, with the values of the client; a value of no attribute is dropped, the application keeping no IP until it registers `ip`; one of an attribute of another source or type is dropped too, with a warning, a mistake of the registry, not of the call (the user, 2026-11-13).<br>• A transport binds each name to the function reading its value from the call, its own headers (the user, 2026-11-13): over gRPC the hook `_get_transport_attr_values()` of `BaseAuthGrpcMethodServicer`, `ip` the IP of the peer; behind a proxy the application binds it to the header of its proxy; a strategy in a slot later, as for the token.<br>• They are of the start, kept by the attempt to the end of the flow.<br>• Example: given `ip` registered of the transport, when alice signs in by her nickname over gRPC, then her session keeps the IP of the call, which no `AttrValue` of the client could give. | [1.2](#sessions-1-2), [methods.2.2](methods/README.md#methods-2-2) | Implemented | unit |
+| <a id="sessions-1-3"></a>1.3 | transport | **I give the attributes of the transport, the IP, and the client cannot give them.**<br>• The values of the client are checked by the source of the attributes; the transport ones come from the servicer only ([Q1](#sessions-q1)).<br>• The start of a flow takes them by the names of their attributes, `transport_attr_values`, as a transport knows no ids, of an environment: the registry tells what is kept, under the ids, with the values of the client; a value of no attribute is dropped, the application keeping no IP until it registers `ip`; one of an attribute of another source or type is dropped too, with a warning, a mistake of the registry, not of the call (the user, 2026-11-13).<br>• A transport binds each name to the function reading its value from the call, its own headers (the user, 2026-11-13): over gRPC the hook `_get_transport_attr_values()` of `BaseAuthGrpcMethodServicer`, `ip` the IP of the peer; behind a proxy the application binds it to the header of its proxy; a strategy in a slot later, as for the token.<br>• They are of the start, kept by the attempt to the end of the flow.<br>• Example: given `ip` registered of the transport, when alice signs in by her nickname over gRPC, then her session keeps the IP of the call, which no `AttrValue` of the client could give.<br>• Changed (the user, 2026-12-05): an attribute of the source `transport` in a context, the client's value of it never taken ([5.1](#sessions-5-1)); no registry tells what is kept. | [1.2](#sessions-1-2), [methods.2.2](methods/README.md#methods-2-2) | Implemented | unit |
 
 ### 2. Working in a session
 
@@ -77,6 +77,53 @@ with its call, a code asked by the call itself; a window after
 the last proof is a strategy of the guard there, its own stories later
 ([step-up.Q4](step-up.md#open-questions))
 (the user, 2026-11-25, 2026-11-28).
+
+### 5. The contexts of the flows
+
+Draft (the user, 2026-12-03, 2026-12-04). For the analytics, the sessions
+of a sign-up and of a sign-in differ: the first tells where a user came
+from, once, the other where a user came back from, each time. The practice
+is that of Segment, Amplitude, Mixpanel, PostHog: an anonymous user
+stitched to its profile, the first touch kept apart from the last, a funnel
+of the events of the steps, the refusals with their reasons, apart from the
+audit.
+
+What a client gives a flow is a **context**: a container of attributes,
+each a unit of a module of its own, autonomous, bound by a slot; its place,
+`auth.sign_up.context.device`, is its domain, the name in the metadata. An
+attribute has its kind, a scalar, its purpose, its check of a value, its
+source, the client, the transport, or derived of the others. A flow has a
+context, the sign-up and the sign-in each; a step of a method that asks
+more has its own. A factory of the bound class `BoundContext`,
+`Factory(AuthSignUpContext, BoundContext)` of ingots 0.39, binds it to its
+place: it describes what a client gives there, the metadata; in an
+operation it takes the values of a request into a new context, valid or
+refused. Declared in the code, as the groups are, no registry (the user,
+2026-12-05): a client changes for a new attribute anyway. The attributes of
+a profile are units alike ([profile.4](profile.md#4-the-attributes-of-a-profile)),
+the base of both `ingot_auth/attrs.py`. The prototype is [attrs/](attrs/),
+its consumers an application and an imagined addon of the marketing,
+`check_types.py` running them.
+
+**The edge of the auth.** The entry every user passes, it draws every
+concern of a product across it: the safety, the privacy, the analytics, the
+scale (the user: "я до сих пор думал, что ауз-батарейка - одна из самых
+простых"). Its part here is small, the heavy one the application's and its
+addons', as the deletion of an old slice is the auth's and a cold store the
+operator's:
+
+| The auth's | Not the auth's: the application's, its addons' |
+|---|---|
+| the contexts of its flows and steps, what they read; the purpose of an attribute; the field `consent`; the values of a purpose not consented dropped | the attributes of their own, by a mixin of a context; the CMP, the consent management platform of the client, its banner, its texts |
+| the event of each step, the contexts filled in it, published after the commit | the listeners of the events: the store of the analytics, the touches, the attribution, the dashboards |
+
+| # | Actor | Story | Needs | Status | Coverage |
+|---|---|---|---|---|---|
+| <a id="sessions-5-1"></a>5.1 | application | **I read what a client gives a flow, and a step of a method, from its context, typed, valid or refused at once.**<br>• A context, its attributes its slots: `device = Slot(AuthDeviceAttrUnit)`; its value read typed, `context.device.value`, `str` of one that must be given, a `BaseAuthRequiredAttrUnit`, else `str \| None` (mypy).<br>• `BoundContext.take()` takes the values of a request by their sources, the client's and the transport's, a derived one computed after by its attribute from the others of its context, its parent narrowed, the country of the IP: one missing, of a wrong kind or failing its check refuses the step, `AuthContextInvalidError`, every attribute named; a name unknown passed by, as a newer client sends to an older server; an attribute of the transport sent by the client not taken.<br>• The attributes of the auth in `contexts/attrs/`, the device, the locale, the IP, the country; the containers in `sign_up/contexts.py`, `sign_in/contexts.py`, `methods/<name>/contexts.py`.<br>• `describe()` gives the metadata, what a client gives at each place, the attributes of the client alone. | [1.1](#sessions-1-1) | Draft | `attrs/check_types.py` |
+| <a id="sessions-5-2"></a>5.2 | application | **I tell why an attribute is collected, its purpose, so that what needs a consent is collected with one alone.**<br>• `AttrPurpose`, `necessary`, `functional`, `analytics`, `marketing`, the categories of a CMP, an axis beside the type and the source: an attribute of the analytics comes of the client, `utm_source`, of the transport, a referer, or is derived, a country.<br>• What it drives, in turn: what a client sends without a consent; what goes into the events and never into the hash of the profile nor the session profile; later its own retention, its part of an export of the GDPR.<br>• One that must be given is necessary, its base says so: no consent drops it. | [5.1](#sessions-5-1) | Draft | `attrs/check_types.py` |
+| <a id="sessions-5-3"></a>5.3 | client | **I send the purposes my user consented to with a sign-up and a sign-in, and the server keeps no value of another.**<br>• `consent`, the purposes the CMP of the client tells, none but `necessary` if not given. `necessary` asks no consent: the sign-in, the safety, of the contract or the legitimate interest (GDPR art. 6(1)(b), (f)), a category no banner lets turn off; so no sign-up is refused for it.<br>• A refusal of the analytics or of the marketing refuses no sign-up, a consent then not freely given (art. 7(4), EDPB 05/2020 against cookie walls): their values are dropped, not refused, a client's mistake no user pays for.<br>• The consent kept, to prove it (art. 7(1)): in the record of the sign-up, in each session, as it changes; of a device while anonymous.<br>• Not legal advice: the texts and the jurisdictions are the application's; the auth gives the mechanism. | [5.2](#sessions-5-2) | Draft | `attrs/check_types.py`, the flow without a consent |
+| <a id="sessions-5-4"></a>5.4 | application | **I see the funnel of a sign-up and of a sign-in, step by step, the refusals with their reasons, a user anonymous before stitched to its profile.**<br>• A step done publishes its event, `AuthStepped`, the flow, the method, the step, the attempt, the profile once done, the contexts filled in it, by `project.events` once committed; its listeners in the slot `ev_stepped` of the unit of the flow, `Factories` of operations, an application adding its own to those of its addons, `*Base.ev_stepped.classes`.<br>• A listener reads the values by their purposes, `get_values(ANALYTICS, MARKETING)`, knowing no name of them.<br>• `anonymous_id`, of the client, an attribute of the purpose `analytics`, so that the analytics stitches the history before to the profile.<br>• Not the activity log: it keeps the changes of state alone, never a refusal (ADR 0015); the analytics is a stream of its own. It holds [3.7](#sessions-3-7). | [5.1](#sessions-5-1), [3.7](#sessions-3-7) | Draft | `attrs/check_types.py`, the campaign |
+| <a id="sessions-5-5"></a>5.5 | author of an addon | **I add the attributes of my domain to the contexts of the auth, the tags of a link of the marketing, and listen to the steps, with no code of the auth changed.**<br>• Its attributes in modules of its own, `MarketingUtmSourceAttrUnit`; bound into a subclass of the context of a flow, `MarketingSignUpContext(AuthSignUpContext)`, `utm_source = Slot(...)`, its factory declared again in the slot of the flow, checked by its kind (ADR 0018): a context of the auth bound again where the addon bound its own refused by mypy.<br>• A listener reads the subclass by `t.cast`, the factory guaranteeing the class; no generic of the context (ADR 0004), no check on each event.<br>• The first touch is a listener of the sign-up done, the last of each sign-in; an application inherits the addon's units and adds its own attributes, the invite code of a friend, necessary as a service the user asked for. | [5.1](#sessions-5-1), [5.4](#sessions-5-4) | Draft | `attrs/check_types.py`, the touches and the payouts |
 
 ## Flows
 
@@ -304,3 +351,8 @@ run checks the token, the expiry and the permissions.
    and a mail the one way the auth has. The mail is a subscriber of the
    event, not a strategy in a slot `notifier`: a reaction to a fact, which
    never fails the change ([events](../events/README.md)).
+9. <a id="sessions-q9"></a>Answered: the registry of the attributes of
+   the sessions goes, its presets and its bindings too (the user,
+   2026-12-05): an attribute is code, bound into a context; a session keeps
+   the values of its context. The draft before, the attributes of the
+   acquisition by the presets `sign_up` and `sign_in`, is superseded.

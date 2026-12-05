@@ -5,11 +5,11 @@ purpose, its check, its description in the metadata. Where it is bound, by a
 slot, is its place, and its full name its domain: ``auth.profiles.avatar``,
 ``auth.sign_up.context.device``.
 
-- ``ingot_auth/attrs.py``: :class:`BaseAuthAttrUnit`, what every one has.
+- ``ingot_auth/attrs/``: :class:`BaseAuthAttrUnit`, what every one has.
 - ``ingot_auth/contexts/``: :class:`BaseContext`, a container of the
-  attributes a client gives a flow, made by a factory on each request, its
-  attributes holding the values of that request, a derived one computed
-  from the others; ``contexts/attrs/`` those of the auth, the device, the
+  attributes a client gives a flow, a unit in a slot of its place, made
+  once; it takes the values of a request into a dict by their names, which
+  an attribute reads typed, a derived one computed from the others; ``contexts/attrs/`` those of the auth, the device, the
   locale, the IP, the country of the IP.
 - ``ingot_auth/sign_up/contexts.py``, ``sign_in/contexts.py``: the
   containers of the flows; ``methods/<name>/contexts.py``, of a step of a
@@ -24,6 +24,7 @@ slot, is its place, and its full name its domain: ``auth.profiles.avatar``,
 import abc
 import dataclasses
 import datetime
+import decimal
 import enum
 import types
 import typing as t
@@ -32,7 +33,6 @@ from collections.abc import Mapping
 from ingots_stub import (
     BaseOperation,
     BoundFactories,
-    BoundFactory,
     Caller,
     Entity,
     EventsUnit,
@@ -48,12 +48,12 @@ from ingots_stub import (
     Unit,
 )
 
-# == ingot_auth/attrs.py ======================================================
+# == ingot_auth/attrs/ ========================================================
 
 # the kinds of a value: a scalar a backend keeps natively, a field of a
 # document of MongoDB, a column of SQL, so that it is queried as itself
-type AttrValue = str | int | bool | datetime.date
-KINDS: t.Final = (str, int, bool, datetime.date)
+type AttrValue = bool | int | decimal.Decimal | datetime.datetime | datetime.date | str
+KINDS: t.Final = (bool, int, decimal.Decimal, datetime.datetime, datetime.date, str)
 
 
 class AttrPurpose(enum.StrEnum):
@@ -78,7 +78,7 @@ class AuthAttrInvalidError(ValueError):
     args: tuple[str, str]  # the attribute, what is wrong
 
 
-class BaseAuthAttrUnit[ValueType: (str, int, bool, datetime.date)](Unit):
+class BaseAuthAttrUnit[ValueType: (bool, int, decimal.Decimal, datetime.datetime, datetime.date, str)](Unit):
     """
     An attribute: a value of its kind, the parameter of its class, read
     once at its creation; its purpose; its check, :meth:`_check`, of the
@@ -130,44 +130,36 @@ class AttrSource(enum.StrEnum):
     DERIVED = "derived"  # by the attribute, from the others of its context
 
 
-class BaseAuthContextAttrUnit[ValueType: (str, int, bool, datetime.date)](
+class BaseAuthContextAttrUnit[ValueType: (bool, int, decimal.Decimal, datetime.datetime, datetime.date, str)](
     BaseAuthAttrUnit[ValueType]
 ):
     """
-    An attribute of a context: the value of a request, of its source, none
-    if not given; one that must be given extends
+    An attribute of a context: reads its value of the values of a request,
+    none if not given; one that must be given extends
     :class:`BaseAuthRequiredAttrUnit`.
     """
 
     SOURCE: t.ClassVar[AttrSource] = AttrSource.CLIENT
 
-    def __init__(self) -> None:
-        self._value: ValueType | None = None
-
-    @property
-    def value(self) -> ValueType | None:
-        return self._value
-
-    @t.final
-    def _load(self, value: ValueType) -> None:
-        self._value = value
+    def get(self, values: Mapping[str, AttrValue]) -> ValueType | None:
+        # the context took the values, checked by their kinds
+        return t.cast(ValueType | None, values.get(self.name))
 
 
-class BaseAuthRequiredAttrUnit[ValueType: (str, int, bool, datetime.date)](
+class BaseAuthRequiredAttrUnit[ValueType: (bool, int, decimal.Decimal, datetime.datetime, datetime.date, str)](
     BaseAuthContextAttrUnit[ValueType]
 ):
     """An attribute a request must give: necessary, no consent dropping it."""
 
     PURPOSE = AttrPurpose.NECESSARY
 
-    @property
     @t.override
-    def value(self) -> ValueType:
-        # a context is made by its factory, which refuses one not given
-        return t.cast(ValueType, self._value)
+    def get(self, values: Mapping[str, AttrValue]) -> ValueType:
+        # the context refuses a request that does not give it
+        return t.cast(ValueType, values[self.name])
 
 
-class BaseAuthDerivedAttrUnit[ValueType: (str, int, bool, datetime.date)](
+class BaseAuthDerivedAttrUnit[ValueType: (bool, int, decimal.Decimal, datetime.datetime, datetime.date, str)](
     BaseAuthContextAttrUnit[ValueType]
 ):
     """
@@ -179,15 +171,19 @@ class BaseAuthDerivedAttrUnit[ValueType: (str, int, bool, datetime.date)](
     SOURCE = AttrSource.DERIVED
 
     @abc.abstractmethod
-    def _derive(self) -> ValueType | None:
+    def _derive(self, values: Mapping[str, AttrValue]) -> ValueType | None:
         raise NotImplementedError
+
+
+class AuthContextInvalidError(ValueError):
+    args: tuple[str, tuple[str, ...]]  # the place, the attributes refused
 
 
 class BaseContext(Unit):
     """
     A container of the attributes a client gives a place: its slots, each
-    an attribute, its domain the place and its name. Made by its factory on
-    each request, the values in its attributes.
+    an attribute, its domain the place and its name. A unit in a slot of
+    its place, made once; the values of a request a dict it takes.
     """
 
     @t.final
@@ -195,12 +191,64 @@ class BaseContext(Unit):
         return _find_attrs(self, BaseAuthContextAttrUnit)
 
     @t.final
-    def get_values(self, *purposes: AttrPurpose) -> dict[str, AttrValue]:
-        """The values given, of the purposes, by the names of the attributes."""
-        return {
-            attr.name: attr.value
+    def describe(self) -> tuple[AuthAttrInfo, ...]:
+        """The attributes the client gives, the metadata."""
+        attrs = self.get_attrs()
+        return tuple(a.describe() for a in attrs if a.SOURCE is AttrSource.CLIENT)
+
+    @t.final
+    def take(
+        self,
+        client: Mapping[str, object],
+        consent: frozenset[AttrPurpose],
+        *,
+        transport: Mapping[str, object] = {},
+    ) -> dict[str, AttrValue]:
+        """
+        The values of a request by their sources: unknown names passed by,
+        as a newer client sends to an older server; those of a purpose not
+        consented dropped, the necessary never.
+
+        :raises AuthContextInvalidError: one missing or invalid, every one
+            named.
+        """
+        given = {AttrSource.CLIENT: client, AttrSource.TRANSPORT: transport}
+        values: dict[str, AttrValue] = {}
+        refused: list[str] = []
+        consented = [
+            attr
             for attr in self.get_attrs()
-            if attr.PURPOSE in purposes and attr.value is not None
+            if attr.PURPOSE is AttrPurpose.NECESSARY or attr.PURPOSE in consent
+        ]
+        for attr in consented:
+            if isinstance(attr, BaseAuthDerivedAttrUnit):
+                continue
+            value = given[attr.SOURCE].get(attr.name)
+            if value is None:
+                if isinstance(attr, BaseAuthRequiredAttrUnit):
+                    refused.append(f"{attr.name}: missing")
+                continue
+            try:
+                values[attr.name] = attr.take(value)
+            except AuthAttrInvalidError as error:
+                refused.append(f"{attr.name}: {error.args[1]}")
+        if refused:
+            raise AuthContextInvalidError(self.full_name, tuple(refused))
+        for attr in consented:
+            if isinstance(attr, BaseAuthDerivedAttrUnit):
+                if (derived := attr._derive(values)) is not None:
+                    values[attr.name] = derived
+        return values
+
+    @t.final
+    def select(
+        self, values: Mapping[str, AttrValue], *purposes: AttrPurpose
+    ) -> dict[str, AttrValue]:
+        """The values of the purposes, by the names of their attributes."""
+        return {
+            attr.name: values[attr.name]
+            for attr in self.get_attrs()
+            if attr.PURPOSE in purposes and attr.name in values
         }
 
 
@@ -214,70 +262,6 @@ def _find_attrs(owner: Unit, kind: type) -> tuple[t.Any, ...]:
         if isinstance(slot, Slot) and issubclass(slot.cls, kind)
     )
     return tuple(getattr(owner, name) for name in names)
-
-
-class AuthContextInvalidError(ValueError):
-    args: tuple[str, tuple[str, ...]]  # the place, the attributes refused
-
-
-class BoundContext[ContextType: BaseContext](BoundFactory[ContextType]):
-    """
-    The bound class of the factory of a context: what a client gives at its
-    place, the metadata; a context of the values of a request, valid.
-    """
-
-    @t.final
-    def describe(self) -> tuple[AuthAttrInfo, ...]:
-        """The attributes the client gives, the metadata."""
-        # its attributes hold their parents weakly: the context is kept here
-        context = self()
-        attrs = context.get_attrs()
-        return tuple(a.describe() for a in attrs if a.SOURCE is AttrSource.CLIENT)
-
-    @t.final
-    def take(
-        self,
-        client: Mapping[str, object],
-        consent: frozenset[AttrPurpose],
-        *,
-        transport: Mapping[str, object] = {},
-    ) -> ContextType:
-        """
-        A context of the values of a request, by their sources: unknown
-        names passed by, as a newer client sends to an older server; those
-        of a purpose not consented dropped, the necessary never.
-
-        :raises AuthContextInvalidError: one missing or invalid, every one
-            named.
-        """
-        given = {AttrSource.CLIENT: client, AttrSource.TRANSPORT: transport}
-        context = self()
-        refused: list[str] = []
-        attrs = context.get_attrs()
-        consented = [
-            attr
-            for attr in attrs
-            if attr.PURPOSE is AttrPurpose.NECESSARY or attr.PURPOSE in consent
-        ]
-        for attr in consented:
-            if isinstance(attr, BaseAuthDerivedAttrUnit):
-                continue
-            value = given[attr.SOURCE].get(attr.name)
-            if value is None:
-                if isinstance(attr, BaseAuthRequiredAttrUnit):
-                    refused.append(f"{attr.name}: missing")
-                continue
-            try:
-                attr._load(attr.take(value))
-            except AuthAttrInvalidError as error:
-                refused.append(f"{attr.name}: {error.args[1]}")
-        if refused:
-            raise AuthContextInvalidError(self.full_name, tuple(refused))
-        for attr in consented:
-            if isinstance(attr, BaseAuthDerivedAttrUnit):
-                if (derived := attr._derive()) is not None:
-                    attr._load(derived)
-        return context
 
 
 # -- ingot_auth/contexts/attrs/: the auth's ------------------------------------
@@ -310,8 +294,8 @@ class AuthCountryAttrUnit(BaseAuthDerivedAttrUnit[str]):
     project: "AuthProject"
 
     @t.override
-    def _derive(self) -> str | None:
-        return self.project.auth.geo.find_country(self.parent.ip.value)
+    def _derive(self, values: Mapping[str, AttrValue]) -> str | None:
+        return self.project.auth.geo.find_country(self.parent.ip.get(values))
 
 
 class AuthAutofilledAttrUnit(BaseAuthContextAttrUnit[bool]):
@@ -403,7 +387,7 @@ class AuthSetAttrOperation(BaseAuthProfileAttrOperation[AuthSetAttrParameters, N
         await self.parent.set_value(parameters.profile_uid, value, metadata)
 
 
-class BaseAuthProfileAttrUnit[ValueType: (str, int, bool, datetime.date)](
+class BaseAuthProfileAttrUnit[ValueType: (bool, int, decimal.Decimal, datetime.datetime, datetime.date, str)](
     OperationsOwner, BaseAuthAttrUnit[ValueType]
 ):
     """
@@ -580,12 +564,15 @@ class AuthSignInContext(AuthFlowContext):
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
-class AuthStepped[ContextType: AuthFlowContext]:
-    """A step done: the flow, the profile once done, the context filled."""
+class AuthStepped:
+    """
+    A step done: the flow, the profile once done, the values of its context,
+    which a listener reads by the attributes of the context of the flow.
+    """
 
     flow: str
     profile_uid: str
-    context: ContextType
+    context: Mapping[str, AttrValue]
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
@@ -599,7 +586,7 @@ class AuthFlowParameters:
 
 
 class AuthFlowOperation(BaseOperation[AuthFlowParameters, str]):
-    parent: "BaseAuthFlowUnit[t.Any]"
+    parent: "BaseAuthFlowUnit"
 
     @t.override
     def _get_permissions(self) -> Permissions:
@@ -614,59 +601,38 @@ class AuthFlowOperation(BaseOperation[AuthFlowParameters, str]):
         event = AuthStepped(
             flow=flow.name, profile_uid=parameters.profile_uid, context=context
         )
-        flow.project.events.publish(flow.get_stepped(), event, metadata)
+        flow.project.events.publish(flow.ev_stepped, event, metadata)
         return parameters.profile_uid
 
 
-class BaseAuthFlowUnit[ContextType: AuthFlowContext](Unit):
+class BaseAuthFlowUnit(Unit):
     """A flow: its context in the slot ``context``, its listeners ``ev_stepped``."""
 
     project: "AuthProject"
     op_run = Factory(AuthFlowOperation)
+    ev_stepped = Factories[BaseOperation[AuthStepped, None]]()
 
     @abc.abstractmethod
-    def get_context(self) -> BoundContext[ContextType]:
-        raise NotImplementedError
-
-    @abc.abstractmethod
-    def get_stepped(
-        self,
-    ) -> BoundFactories[BaseOperation[AuthStepped[ContextType], None]]:
+    def get_context(self) -> AuthFlowContext:
         raise NotImplementedError
 
 
-class AuthSignUpUnit(BaseAuthFlowUnit[AuthSignUpContext]):
-    context = Factory(AuthSignUpContext, BoundContext)
-    ev_stepped = Factories[BaseOperation[AuthStepped[AuthSignUpContext], None]]()
+class AuthSignUpUnit(BaseAuthFlowUnit):
+    context = Slot(AuthSignUpContext)
 
     @t.final
     @t.override
-    def get_context(self) -> BoundContext[AuthSignUpContext]:
+    def get_context(self) -> AuthSignUpContext:
         return self.context
 
-    @t.final
-    @t.override
-    def get_stepped(
-        self,
-    ) -> BoundFactories[BaseOperation[AuthStepped[AuthSignUpContext], None]]:
-        return self.ev_stepped
 
-
-class AuthSignInUnit(BaseAuthFlowUnit[AuthSignInContext]):
-    context = Factory(AuthSignInContext, BoundContext)
-    ev_stepped = Factories[BaseOperation[AuthStepped[AuthSignInContext], None]]()
+class AuthSignInUnit(BaseAuthFlowUnit):
+    context = Slot(AuthSignInContext)
 
     @t.final
     @t.override
-    def get_context(self) -> BoundContext[AuthSignInContext]:
+    def get_context(self) -> AuthSignInContext:
         return self.context
-
-    @t.final
-    @t.override
-    def get_stepped(
-        self,
-    ) -> BoundFactories[BaseOperation[AuthStepped[AuthSignInContext], None]]:
-        return self.ev_stepped
 
 
 # == ingot_auth/methods/ ======================================================
@@ -681,14 +647,14 @@ class AuthCodeAnswerContext(BaseContext):
 class AuthEmailCodeMethod(Unit):
     """A method, cut down to the context of a step of its own."""
 
-    ctx_answer = Factory(AuthCodeAnswerContext, BoundContext)
+    ctx_answer = Slot(AuthCodeAnswerContext)
 
 
 class AuthMethodsUnit(Unit):
     email_code = Slot(AuthEmailCodeMethod)
 
     @t.final
-    def get_contexts(self) -> tuple[BoundContext[t.Any], ...]:
+    def get_contexts(self) -> tuple[BaseContext, ...]:
         return (self.email_code.ctx_answer,)
 
 

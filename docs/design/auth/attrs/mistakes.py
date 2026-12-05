@@ -11,11 +11,11 @@ from app import AppLevelAttrUnit, AppSignUpContext, BirthdaysByMonth
 from auth_stub import (
     AuthAttrChanged,
     AuthAttrProposed,
+    AttrValue,
     AuthSignUpContext,
     BaseAuthContextAttrUnit,
-    BoundContext,
 )
-from ingots_stub import BaseOperation, Factories, Factory, OperationMetadata
+from ingots_stub import BaseOperation, Factories, OperationMetadata, Slot
 from marketing_stub import MarketingSignUpUnit
 
 
@@ -27,8 +27,8 @@ async def level_up(level: AppLevelAttrUnit, metadata: OperationMetadata) -> None
     await level.set_value("p:alice", "ten", metadata)  # error: an int
 
 
-def shout(context: AppSignUpContext) -> str:
-    return context.invite.value.upper()  # error: may be None
+def shout(context: AppSignUpContext, values: dict[str, AttrValue]) -> str:
+    return context.invite.get(values).upper()  # error: may be None
 
 
 ev_changed = Factories[BaseOperation[AuthAttrChanged[int], None]](
@@ -40,4 +40,4 @@ policies = Factories[BaseOperation[AuthAttrProposed[datetime.date], None]](
 
 
 class LinkLostSignUpUnit(MarketingSignUpUnit):
-    context = Factory(AuthSignUpContext, BoundContext)  # error: drops the link
+    context = Slot(AuthSignUpContext)  # error: drops the link

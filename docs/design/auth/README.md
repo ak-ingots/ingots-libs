@@ -397,6 +397,33 @@ order (the user, 2026-11-20):
     ([step-up](step-up.md#slices)), for words-project (the user, 2026-11-25,
     2026-11-28).
 
+The attributes as code, ingot-auth 0.15.0, one breaking release
+([ADR 0017](../../adr/0017-change-an-api-by-its-consumers.md)), a pull
+request each, `main` free to break between them (the user, 2026-12-05);
+the kinds of a value six, `bool`, `int`, `decimal`, `datetime`, `date`,
+`str` (the user: "условный флоат нужно оставить"):
+
+18. The tags go, their operations, storage, API, commands, grants and
+    records, of the profile and of its hash
+    ([profile.1.1](profile.md#profile-1-1)), with the registries, their
+    presets, bindings and derivers, and their cache (ingot-auth#137). No
+    story of its own: a removal.
+19. The base of the attributes, `ingot_auth/attrs/`, the kinds and the
+    purposes, and their codec of the API, `AttrValue` naming its attribute
+    (ingot-auth#138).
+20. [profile.4.1](profile.md#profile-4-1)–[4.4](profile.md#profile-4-4),
+    [4.8](profile.md#profile-4-8): the attributes of a profile, units, its
+    values in its document; the catalogue the name to show, the avatar
+    later; one service of the API of them all, by the name of an attribute
+    (the user, 2026-12-05) (ingot-auth#139).
+21. [sessions.5.1](sessions.md#sessions-5-1)–[5.4](sessions.md#sessions-5-4),
+    [3.7](sessions.md#sessions-3-7) in part: the contexts of the flows,
+    units in their slots, the values a dict; `consent` in the starts; a
+    session and a record of a sign-up keep the values; the metadata
+    describes the contexts; the event of each step (ingot-auth#140).
+22. The release: the load of `perf/game` against 0.14.0, the statuses of
+    the stories, the catalogue. No story of its own.
+
 Later, each in a slice of its own once its needs are built:
 [methods.2.5](methods/README.md#methods-2-5),
 [3.2](methods/README.md#methods-3-2),
@@ -410,10 +437,10 @@ Later, each in a slice of its own once its needs are built:
 [email-code.2.2](methods/email-code.md#email-code-2-2),
 [3.1](methods/email-code.md#email-code-3-1);
 [access.1.2](access.md#access-1-2), [3.1](access.md#access-3-1);
-[sessions.3.6](sessions.md#sessions-3-6),
-[3.7](sessions.md#sessions-3-7);
+[sessions.3.6](sessions.md#sessions-3-6);
 [sign-out.1.4](sign-out.md#sign-out-1-4);
-[profile.1.4](profile.md#profile-1-4)–[1.8](profile.md#profile-1-8),
+[profile.1.5](profile.md#profile-1-5)–[1.7](profile.md#profile-1-7),
+[4.5](profile.md#profile-4-5)–[4.7](profile.md#profile-4-7),
 [2.1](profile.md#profile-2-1),
 [3.1](profile.md#profile-3-1)–[3.4](profile.md#profile-3-4).
 

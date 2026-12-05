@@ -108,8 +108,9 @@ Decided in [docs/adr](docs/adr/README.md); the essentials:
   checked by `make check-prototypes`; the code comes after the user accepts
   it, in slices, each with its first consumer (0012).
 - Tooling: uv with `uv_build`, `make` as the entrypoint (`make check` runs
-  every check, `make all` builds), stdlib `unittest`, black, flake8,
-  `mypy --strict`. Test coverage is a check too: `make coverage` (coverage.py,
+  every check, `make all` builds), stdlib `unittest`, black, isort
+  (`profile = "black"`, the modules of a stand in `known_local_folder`),
+  flake8, `mypy --strict`. Test coverage is a check too: `make coverage` (coverage.py,
   `branch = true`, `fail_under = 99`, `if t.TYPE_CHECKING:` and
   `raise NotImplementedError` excluded) runs in `make check` and in CI; copy
   the setup from `ingots`.

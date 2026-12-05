@@ -1,10 +1,11 @@
 # A light SQL layer for ingot-sql
 
 Status: an idea, talked through on 2026-10-23; not an ADR, nothing built.
-The skeleton of `ingot-sql` left the ecosystem on 2026-11-17, at 0.10.0 on
-PyPI, its repository archived: it held no code, only its pin of ingots to
-move. The addon comes back, under the same name above that version, with
-its first feature. Next step: a prototype here, checked by
+The databases it runs on are built and released, ingot-sql 0.11.0 with its
+backends ([sql-databases](../sql-databases/README.md), 2026-12-05): the
+plumbing below, `Sql` with its values bound and its rows typed, `compile()`
+and the transactions. What stays here is slice 5 of that design, the tables
+and the typical queries. Next step: a prototype here, checked by
 `make check-prototypes`.
 
 ## What we want

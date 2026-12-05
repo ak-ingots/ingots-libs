@@ -3,7 +3,11 @@
 - Status: Built, released as ingot-mail 0.2.0 (2026-11-16)
 - Packages: ingot-mail
 - Date: 2026-11-16
-- ADRs: 0004, 0005, 0007, 0010, 0014
+- ADRs: [0004](../../adr/0004-static-composition-with-typed-slots.md),
+  [0005](../../adr/0005-addons-ship-contract-tests.md),
+  [0007](../../adr/0007-code-layout-and-naming.md),
+  [0010](../../adr/0010-keep-contracts-under-testing.md),
+  [0014](../../adr/0014-name-a-class-by-its-kind-or-its-role.md)
 
 ## Problem
 

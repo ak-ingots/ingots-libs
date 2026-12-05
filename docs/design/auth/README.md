@@ -4,8 +4,15 @@
 - Packages: ingot-auth (core, the memory contribs, the gRPC contrib);
   ingot-grpcio is read, not changed
 - Date: 2026-11-03
-- ADRs: 0004 (slots), 0005 and 0010 (contracts), 0007 (layout), 0009 and
-  0011 (gRPC contracts), 0012 (this process)
+- ADRs: [0004](../../adr/0004-static-composition-with-typed-slots.md)
+  (slots), [0005](../../adr/0005-addons-ship-contract-tests.md) and
+  [0010](../../adr/0010-keep-contracts-under-testing.md) (contracts),
+  [0007](../../adr/0007-code-layout-and-naming.md) (layout),
+  [0009](../../adr/0009-name-grpc-contracts-apart-from-the-layout.md)
+  and [0011](../../adr/0011-mirror-the-packages-of-grpc-contracts.md)
+  (gRPC contracts),
+  [0012](../../adr/0012-design-a-feature-before-building-it.md) (this
+  process)
 
 The design of the auth as a whole, by [ADR 0012](../../adr/0012-design-a-feature-before-building-it.md):
 a file a part of the domain, this one the whole, the metadata and the

@@ -4,8 +4,12 @@
 - Packages: ingots (0.34.0, breaking); ingot-grpcio and ingot-auth move with
   it (ADR 0008), ingot-auth with its groups named by their full names
 - Date: 2026-11-13
-- ADRs: 0004 (slots), 0007 (layout and naming), 0008 (dependents), 0012
-  (this process)
+- ADRs: [0004](../../adr/0004-static-composition-with-typed-slots.md)
+  (slots), [0007](../../adr/0007-code-layout-and-naming.md) (layout and
+  naming), [0008](../../adr/0008-move-dependents-along-the-tree.md)
+  (dependents),
+  [0012](../../adr/0012-design-a-feature-before-building-it.md) (this
+  process)
 
 ## Problem
 

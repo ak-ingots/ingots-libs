@@ -18,7 +18,6 @@ from auth_stub import (
     AuthStepped,
     AuthUnit,
     BaseAuthContextAttrUnit,
-    BoundContext,
 )
 from ingots_stub import (
     BaseOperation,
@@ -74,38 +73,39 @@ class MarketingSignInContext(AuthSignInContext):
     utm_campaign = Slot(MarketingUtmCampaignAttrUnit)
 
 
-class SignUpsToTouches(BaseOperation[AuthStepped[AuthSignUpContext], None]):
+class SignUpsToTouches(BaseOperation[AuthStepped, None]):
+    project: "MarketingAuthProject"
+
     @t.override
     def _get_permissions(self) -> Permissions:
         return Permissions()
 
     @t.override
     async def _run(
-        self, parameters: AuthStepped[AuthSignUpContext], metadata: OperationMetadata
+        self, parameters: AuthStepped, metadata: OperationMetadata
     ) -> None:
-        # the factory of the flow below makes a context of the link; a check
-        # on each event would repeat what the slot checked once (ADR 0018)
-        context = t.cast(MarketingSignUpContext, parameters.context)
-        if (source := context.utm_source.value) is not None:
+        context = self.project.auth.sign_up.context
+        values = parameters.context
+        if (source := context.utm_source.get(values)) is not None:
             TOUCHES.append(
                 MarketingTouch(
                     profile_uid=parameters.profile_uid,
                     flow=parameters.flow,
                     source=source,
-                    campaign=context.utm_campaign.value,
+                    campaign=context.utm_campaign.get(values),
                 )
             )
 
 
 class MarketingSignUpUnit(AuthSignUpUnit):
-    context = Factory(MarketingSignUpContext, BoundContext)
-    ev_stepped = Factories[BaseOperation[AuthStepped[AuthSignUpContext], None]](
+    context = Slot(MarketingSignUpContext)
+    ev_stepped = Factories[BaseOperation[AuthStepped, None]](
         *AuthSignUpUnit.ev_stepped.classes, SignUpsToTouches
     )
 
 
 class MarketingSignInUnit(AuthSignInUnit):
-    context = Factory(MarketingSignInContext, BoundContext)
+    context = Slot(MarketingSignInContext)
 
 
 class MarketingAuthUnit(AuthUnit):

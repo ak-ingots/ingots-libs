@@ -28,7 +28,6 @@ from auth_stub import (
     BaseAuthAttrPolicy,
     BaseAuthContextAttrUnit,
     BaseAuthProfileAttrUnit,
-    BoundContext,
 )
 from ingots_stub import (
     BaseOperation,
@@ -121,8 +120,10 @@ class AppInviteAttrUnit(BaseAuthContextAttrUnit[str]):
 ANALYTICS: list[tuple[str, dict[str, AttrValue]]] = []
 
 
-class StepsToAnalytics(BaseOperation[AuthStepped[AuthFlowContext], None]):
+class StepsToAnalytics(BaseOperation[AuthStepped, None]):
     """Each flow done, its values by their purposes, knowing no name of them."""
+
+    project: "AppProject"
 
     @t.override
     def _get_permissions(self) -> Permissions:
@@ -130,10 +131,11 @@ class StepsToAnalytics(BaseOperation[AuthStepped[AuthFlowContext], None]):
 
     @t.override
     async def _run(
-        self, parameters: AuthStepped[AuthFlowContext], metadata: OperationMetadata
+        self, parameters: AuthStepped, metadata: OperationMetadata
     ) -> None:
-        values = parameters.context.get_values(
-            AttrPurpose.ANALYTICS, AttrPurpose.MARKETING
+        flows = {"sign_up": self.project.auth.sign_up, "sign_in": self.project.auth.sign_in}
+        values = flows[parameters.flow].get_context().select(
+            parameters.context, AttrPurpose.ANALYTICS, AttrPurpose.MARKETING
         )
         ANALYTICS.append((parameters.flow, values))
 
@@ -153,14 +155,14 @@ class AppSignUpContext(MarketingSignUpContext):
 
 
 class AppSignUpUnit(MarketingSignUpUnit):
-    context = Factory(AppSignUpContext, BoundContext)
-    ev_stepped = Factories[BaseOperation[AuthStepped[AuthSignUpContext], None]](
+    context = Slot(AppSignUpContext)
+    ev_stepped = Factories[BaseOperation[AuthStepped, None]](
         *MarketingSignUpUnit.ev_stepped.classes, StepsToAnalytics
     )
 
 
 class AppSignInUnit(MarketingSignInUnit):
-    ev_stepped = Factories[BaseOperation[AuthStepped[AuthSignInContext], None]](
+    ev_stepped = Factories[BaseOperation[AuthStepped, None]](
         *MarketingSignInUnit.ev_stepped.classes, StepsToAnalytics
     )
 

@@ -102,17 +102,17 @@ async def main() -> None:
     assert ANALYTICS[-1] == ("sign_in", {"country": "PL"}), ANALYTICS
 
     # a step of a method takes its own context
-    answer = auth.methods.email_code.ctx_answer.take({"autofilled": True}, ALL)
-    assert answer.autofilled.value is True
+    ctx_answer = auth.methods.email_code.ctx_answer
+    answer = ctx_answer.take({"autofilled": True}, ALL)
+    assert ctx_answer.autofilled.get(answer) is True
 
     # the context read, typed: the device must be, the invite may not
-    context = auth.sign_up.context.take(
-        {**IPHONE, "invite": "BOB-FRIEND"}, NONE, transport=TRANSPORT
-    )
-    assert context.device.value.startswith("iPhone")
-    assert context.invite.value == "BOB-FRIEND"
-    assert context.ip.value == "10.0.0.1"
-    assert context.get_values(AttrPurpose.NECESSARY) == {
+    context = auth.sign_up.context
+    values = context.take({**IPHONE, "invite": "BOB-FRIEND"}, NONE, transport=TRANSPORT)
+    assert context.device.get(values).startswith("iPhone")
+    assert context.invite.get(values) == "BOB-FRIEND"
+    assert context.ip.get(values) == "10.0.0.1"
+    assert context.select(values, AttrPurpose.NECESSARY) == {
         "device": "iPhone 18 Pro",
         "ip": "10.0.0.1",
         "invite": "BOB-FRIEND",

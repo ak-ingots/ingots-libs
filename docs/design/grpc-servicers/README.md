@@ -1,7 +1,9 @@
 # ingot-grpcio: the servicers, the services and their binding to servers
 
-Status: a comparison for a decision, written on 2026-10-25 over the branch
-`grpc-server` (staged, not committed); not an ADR.
+Status: Built by ingot-grpcio#3 (the services and the servers) and #5
+(the clients), released in 0.10.0 (2026-10-25). The sections follow the
+decision as it was taken; the last one, the bindings as mixins of
+descriptors, is what was built, and what comes before it is superseded.
 
 ## The question
 

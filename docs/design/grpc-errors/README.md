@@ -1,7 +1,9 @@
 # ingot-grpcio: the errors of the calls as a part of the API
 
-Status: ideas, written on 2026-10-25 while the branch `grpc-errors` waits.
-The "Decided" sections are what the branch does.
+Status: Built by ingot-grpcio#4 (the server) and #5 (the client
+handler), released in 0.10.0 (2026-10-25). The "Decided" sections are
+what was built; the idea of `<Service>Error` and the open items 1 and 2
+stay ideas.
 
 ## Where we are (the branch)
 

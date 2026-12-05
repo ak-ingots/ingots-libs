@@ -7,5 +7,8 @@ ingot-grpcio
 ingot-pymongo
 ingot-redis
 ingot-mail
+ingot-sql
+ingot-mysql
+ingot-postgresql
 ingot-starlette
 ingot-auth

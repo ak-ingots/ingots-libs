@@ -12,9 +12,10 @@
 > **an anonymous caller rebuilt on every call by a hook only the auth needs,
 > and a root any transport may take by mistake**, we decided for **an
 > anonymous caller of the framework with no permissions, a constant; the
-> root built by the commands of the operator alone; the anonymous caller
-> with permissions in the auth**,
-> and against **the provider kept, cached, or the anonymous caller dropped**,
+> root built by the commands of the operator alone; one caller of the auth,
+> `auth.system`, of a call bearing no token and of the server**,
+> and against **the provider kept, cached, the anonymous caller dropped, or
+> two callers in the auth**,
 > to achieve **each caller where it is used, the anonymous one cheap and
 > safe by default**, accepting **a breaking release of ingots and the move
 > of the transports and of the auth**.
@@ -59,10 +60,12 @@ In use, three weeks later:
    would move into the operations.
 3. A bare anonymous caller in the framework, the root built by the
    commands, the anonymous caller with permissions in the auth.
+4. As 3, the auth keeping one caller: its system caller is that of a call
+   bearing no token too.
 
 ## Decision
 
-Option 3.
+Option 4.
 
 - `ingots.defaults.operations` gives `Caller` and the constant `ANONYMOUS`,
   `Caller(uid="anonymous")`, with no permissions: it runs only the
@@ -74,24 +77,31 @@ Option 3.
   rely on it: it has a caller of its own, as `auth.system`.
 - A command running an operation runs as the operator, the root,
   `Caller(uid="cli", is_root=True)`, which
-  `BaseOperationCommand._get_caller()` builds, no constant giving it; a
-  command overrides the hook as before, the auth's running as its system
-  caller. One place for every command, a sign-in of the operator for one,
+  `BaseOperationCommand._get_caller()` builds, no constant giving it; the
+  commands of the addons too, the sweep of the sessions of the auth among
+  them. One place for every command, a sign-in of the operator for one,
   comes with its first need.
 - A transport gives `ANONYMOUS` by default, by its own hook, the caller of
   a request telling no one: ingot-grpcio, ingot-starlette, ingot-asgi.
-- The auth has its own anonymous caller, with what its groups and toggles
-  give anyone, and its system caller; its transports and its API take them
-  by the hooks of the transports. Whether it caches them is its own
-  decision.
+- The auth has one caller of its own, `auth.system` of
+  `AuthUnit.get_caller()`, with what the group `auth.grp_system` grants:
+  the least a call of its API bearing no token needs, the flags of the
+  sign-up and of the sign-in, the methods its toggles open, the reading of
+  the metadata. A call bearing no token runs as it, and what the server
+  does by itself, a session expiring. The group `auth.grp_anonymous` goes
+  into `auth.grp_system`; the sweep, a command, runs as the root. The
+  caller is built on each call, so that a toggle changed at run time
+  reaches it. The step-up waives the root alone: a caller any client
+  takes proves as any other.
 
 ## Consequences
 
 ### Positive
 
 - The anonymous caller of the framework costs nothing on a call, and the
-  question of its cache is gone; the auth decides for its own caller,
-  knowing its toggles.
+  question of its cache is gone; the auth builds its own, knowing its
+  toggles.
+- The auth has one caller and one group of the core for it, not two.
 - The root is out of reach of a transport: only the commands build it.
 - An operation open to anyone says so: it requires nothing.
 
@@ -100,18 +110,17 @@ Option 3.
 - A breaking release of ingots, 0.39.0, and the move of its dependents
   ([0008](0008-move-dependents-along-the-tree.md)): ingot-grpcio,
   ingot-starlette, ingot-asgi give `ANONYMOUS`, their demos open the echo
-  by its operation; ingot-auth moves `AuthCallersProvider` into the auth.
+  by its operation; ingot-auth moves its callers into `AuthUnit`, its
+  release breaking an application with a class of `auth.grp_anonymous`.
+- The activity log tells a call bearing no token, a sign-up started, from
+  a job of the server by its run, not by its caller: both are
+  `auth.system`.
 - `Caller.is_root` stays: code may still build a root by hand. It is a
   convention, not a lock; dropping it would need the permissions of every
   domain given to the operator.
 - The constant `ANONYMOUS` comes back after `ANONYMOUS_CALLER` went in 0.34:
   then it ignored what an application gives anyone; now that is an
   operation requiring nothing, or the auth's caller.
-
-### Open questions
-
-- Whether the auth caches its anonymous caller, and how its toggles change
-  at run time: a policy refusing a closed sign-up, or permissions rebuilt.
 
 ## Links
 

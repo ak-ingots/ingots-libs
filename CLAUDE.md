@@ -81,6 +81,35 @@ not extend to the next. Never merge a pull request: the user does
   merge, the update of a PR branch always suggested. The ruleset requires
   every job of its CI by name: GitHub adds none on its own.
 
+## Models and agents
+
+The model of a session is `opusplan` (`.claude/settings.json`): Opus in plan
+mode, Sonnet out of it. Each step goes to the model it needs, the agents in
+`.claude/agents/` taking theirs:
+
+1. A design, an ADR, a decision on an API: in plan mode, with the user,
+   until the user accepts it; then out of plan mode the design is written.
+2. A slice of an accepted design: the agents `tester` and `implementer`,
+   given the repository and the brief of the slice the session writes:
+   what to build, the design document and its prototype, the stories, rules and
+   decisions of the document that bear on it by their numbers, what stays
+   out, what was decided in the conversation. Tests first: the agent
+   `tester` (Sonnet) writes them from the stories and rules and the API of
+   the design, before any code; then the implementer writes the code until
+   they pass, never changing a test, one it thinks wrong reported. Each
+   reads the brief and the prototype whole, of the document the sections
+   named; the change is left uncommitted. A change of a few lines the
+   session makes itself.
+3. Before the commit: the agent `reviewer` (Opus) on the change, given the
+   brief, the whole document and the prototype: it is the check against
+   the whole design, a rule the brief missed among its findings. The
+   session fixes what it finds, or asks the user, then shows the commit.
+4. After the merge: the agent `releaser` (Haiku), the release, the
+   catalogue, `merged`; the session tells it what the user approved.
+
+An agent starts with none of the conversation: its prompt carries what was
+decided. An agent cannot call another one; the session chains them.
+
 ## Ecosystem rules
 
 Decided in [docs/adr](docs/adr/README.md); the essentials:

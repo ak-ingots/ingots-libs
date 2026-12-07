@@ -11,6 +11,7 @@
 !/.claude/
 /.claude/*
 !/.claude/settings.json
+!/.claude/agents/
 !/scripts/
 !/perf/
 !/hooks/

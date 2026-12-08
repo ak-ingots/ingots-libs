@@ -2,7 +2,9 @@
 
 - Status: Built, slices 1-4, released as ingot-sql 0.11.0, ingot-mysql 0.6.0
   and ingot-postgresql 0.2.0 (2026-12-05); slice 5, the tables, is the
-  design of [sql-layer](../sql-layer/README.md)
+  design of [sql-layer](../sql-layer/README.md), which in ingot-sql 0.12.0
+  replaced `db.compile` and the placeholder hooks of a database, here in
+  story 6, the rules and the flows, by the builders of a dialect
 - Packages: ingot-sql (the core and the backend of SQLite), ingot-mysql and
   ingot-postgresql, each an addon of its own
 - Date: 2026-12-05

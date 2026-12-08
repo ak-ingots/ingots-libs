@@ -48,6 +48,11 @@ Limits, never crossed:
 - Commit or open a pull request only when the calling session says the user
   approved it. Never merge a pull request, never push to `main`, never
   rewrite history.
+- Never read a `.envrc` file or a token file; what needs the token runs
+  by `direnv exec`.
+- The trailers of a message are those the calling session gives, as they
+  are: `Co-Authored-By` names the model of the author of the work, not
+  yours.
 - If a check fails or a step does not go as its script says, stop and
   report; do not fix code.
 

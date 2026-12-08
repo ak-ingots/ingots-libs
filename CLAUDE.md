@@ -104,8 +104,10 @@ mode, Sonnet out of it. Each step goes to the model it needs, the agents in
    brief, the whole document and the prototype: it is the check against
    the whole design, a rule the brief missed among its findings. The
    session fixes what it finds, or asks the user, then shows the commit.
-4. After the merge: the agent `releaser` (Haiku), the release, the
-   catalogue, `merged`; the session tells it what the user approved.
+4. The routine, by the agent `servicer` (Haiku): the pull request of an
+   approved commit and its checks, after the merge `merged`, the release,
+   the catalogue; the session writes the messages and tells it what the
+   user approved.
 
 An agent starts with none of the conversation: its prompt carries what was
 decided. An agent cannot call another one; the session chains them.

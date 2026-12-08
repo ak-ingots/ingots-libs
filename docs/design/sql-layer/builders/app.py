@@ -11,6 +11,7 @@ from backends_stub import (
     MysqlDatabase,
     MysqlSqlInsertBuilder,
     MysqlSqlQueriesUnit,
+    MysqlSqlTemplateBuilder,
     MysqlStatement,
     PostgresqlDatabase,
 )
@@ -69,7 +70,16 @@ class ShopSqlInsertBuilder(MysqlSqlInsertBuilder):
         return Sql("{} /* shop */", super()._compose(table, values))
 
 
+class ShopSqlTemplateBuilder(MysqlSqlTemplateBuilder):
+    """Keeps the comments: the tags of the shop reach the log of the server."""
+
+    @t.override
+    def _is_keeping_comments(self) -> bool:
+        return True
+
+
 class ShopSqlQueriesUnit(MysqlSqlQueriesUnit):
+    sql = Slot(ShopSqlTemplateBuilder)
     dml_insert = Slot(ShopSqlInsertBuilder)
 
 

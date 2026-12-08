@@ -50,7 +50,9 @@ builder is one statement, and the statement is there to see.
 
 ## Rules and examples
 
-- Rule: the runners take a `Statement`, never a template nor a `str`.
+- Rule: the runners take a `Statement`, never a template nor a `str`. One
+  written by hand is as good: the builders cover the typical queries, CRUD,
+  not every query.
   - Example: `tx.execute(Sql("DELETE FROM users"))`: refused by mypy.
 - Rule: a statement carries its dialect, a marker of types alone:
   `Statement[Mysql, RowType]`, `MysqlStatement[RowType]` its alias.
@@ -82,8 +84,7 @@ builder is one statement, and the statement is there to see.
 - Rule: values are bound; names are quoted by the dialect, given as
   `SqlName`; the text of a template is code.
   - Example: PostgreSQL on psycopg doubles every `%`, one of a name too.
-- Rule: a string literal, a quoted name and a comment of a template pass as
-  written; `{}` is a placeholder outside them alone, `{{` and `}}` the braces
+- Rule: a string literal and a quoted name of a template pass as written; `{}` is a placeholder outside them alone, `{{` and `}}` the braces
   there. What they are is of the dialect: its quotes and what escapes in them,
   what starts its comments, whether they nest.
   - Example: `'{}'` given a value: refused. Rendered as a placeholder, as the
@@ -99,6 +100,17 @@ builder is one statement, and the statement is there to see.
 - Rule: the driver reads in the text of a statement the placeholders the
   builder put there and no other, else refused: none inside a literal or a
   comment, no `?` nor `?1` of the author, none glued out of two texts.
+- Rule: a comment of a template does not reach the driver: a space takes its
+  place, braces in it neither placeholders nor doubled. What is not read by
+  the server cannot be read there otherwise than here. An optimizer hint,
+  `/*+`, is refused then: dropped silently, it would change what the query
+  does.
+  - `SQL_KEEP_COMMENTS = True`, of the configs of ingot-sql, false by
+    default, keeps them as written, for the tags of a log or the hints. The
+    hook of a builder reading it is overridden to keep them for one database.
+  - The code of MySQL and MariaDB in a comment, `/*!` and `/*M!`, is left out
+    always: the server ends it elsewhere than the first `*/`, and a value got
+    out of its quotes so. Such code is written without the comment.
 - Rule: a builder refuses unfit arguments before the driver, `SqlStatementError`:
   an insert of no rows, a row that does not match the columns, an upsert with
   no key.
@@ -221,7 +233,7 @@ at its first use, so the contract builds by each.
 | Category | Threat | Answer |
 |---|---|---|
 | Tampering | a value put into the text | values are bound; `Sql` takes code, `SqlName` quotes |
-| Tampering | a `Statement` made by hand from an f-string | builders make them; one made by hand is on its author, and passes mypy |
+| Tampering | a `Statement` made by hand from an f-string | a legitimate way, the builders covering the typical queries alone; its text is on its author |
 | Information disclosure | values in a log | `repr(Statement)` shows the text alone |
 | Denial of service | an insert of rows past the limit of parameters of a driver | the caller batches; the builder does not split: one call, one statement |
 
@@ -285,6 +297,10 @@ Slice 1 is four linked pull requests, each green on its own:
 3. ingot-mysql, on that release: its `sql/queries/` and the tests of its
    dialect. A release.
 4. ingot-postgresql, the same.
+
+Between 2 and 3, found on the way: ingot-sql again, the comments dropped and
+`SQL_KEEP_COMMENTS`, a release; ingot-mysql and ingot-postgresql take that
+one.
 
 Then, each a slice:
 

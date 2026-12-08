@@ -4,8 +4,8 @@
 # any change not staged, untracked files too, for a review of the diff:
 # what was forgotten is staged, what is not to go is stashed by the
 # caller; pushes it and opens
-# its pull request, the message without its trailer as the description,
-# unless it is open. -p: "Part of <ref>." ends the description, a design or
+# its pull request, the message without its trailers as the description,
+# the link of a Claude-Session trailer ending it, unless it is open. -p: "Part of <ref>." ends the description, a design or
 # a pull request of another repository, which GitHub links back.
 source "$(dirname "$0")/lib.sh"
 part_of=
@@ -44,10 +44,12 @@ if net gh pr view "$branch" --json url --jq .url 2> /dev/null; then
 fi
 body=$(mktemp)
 {
-    sed '1,2d; /^Co-Authored-By:/d' "$msg" \
+    sed '1,2d; /^Co-Authored-By:/d; /^Claude-Session:/d' "$msg" \
         | awk 'NF {for (; n; n--) print ""; print; next} {n++}'
     [ -z "$part_of" ] || printf '\nPart of %s.\n' "$part_of"
     printf '\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n'
+    session=$(sed -n 's/^Claude-Session: *//p' "$msg")
+    [ -z "$session" ] || printf '\n%s\n' "$session"
 } > "$body"
 net gh pr create --base main --head "$branch" --title "$(head -1 "$msg")" \
     --body-file "$body"

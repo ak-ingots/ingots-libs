@@ -50,10 +50,10 @@ async def main() -> None:
     assert postgresql.queries.sql.build(like).text == (
         """SELECT "10%%" WHERE a LIKE 'b%%'"""
     )
-    # a literal and a comment pass as written
+    # a literal passes as written, a comment gives way to a space
     braces = Sql("""SELECT '{}', '{{1,2}}', "{x}", {{}}, {} -- {}""", 1)
     assert db.queries.sql.build(braces).text == (
-        """SELECT '{}', '{{1,2}}', "{x}", {}, ? -- {}"""
+        """SELECT '{}', '{{1,2}}', "{x}", {}, ?  """
     )
     try:  # no placeholder inside quotes: the value has no place
         db.queries.sql.build(Sql("SELECT '{}'", " OR 1=1 -- "))
@@ -69,6 +69,15 @@ async def main() -> None:
         else:
             raise AssertionError(text)
     assert "bee" not in repr(mysql.queries.dml_upsert.build(*upsert))
+    assert db.queries.sql.build(Sql("SELECT/* c */1")).text == "SELECT 1"
+    assert db.queries.sql.build(Sql("SELECT /*! x */ 1")).text == "SELECT   1"
+    for hint in ("SELECT /*+ x */ 1",):
+        try:
+            db.queries.sql.build(Sql(hint))
+        except SqlStatementError:
+            pass
+        else:
+            raise AssertionError(hint)
     # one entity a database
     replica = shop.sql.databases.replica
     assert (

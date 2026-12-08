@@ -131,6 +131,12 @@ class SqlTemplateBuilder[DialectType](BaseSqlBuilder[DialectType]):
                 text.append(token[0])
             elif token in ("{", "}", "'", '"', "/*"):
                 raise SqlStatementError("a brace, a quote or a comment left open")
+            elif token.startswith(("--", "/*")) and (
+                token.startswith("/*!") or not self._is_keeping_comments()
+            ):
+                if token.startswith("/*+"):
+                    raise SqlStatementError("a hint, dropped with the comments")
+                text.append(" ")
             else:  # opaque: braces in it are its own
                 text.append(self._escape_literal(token))
             text.append(self._escape_literal(literal))
@@ -143,6 +149,10 @@ class SqlTemplateBuilder[DialectType](BaseSqlBuilder[DialectType]):
         else:
             values.append(value)
             text.append(self._get_placeholder(len(values)))
+
+    def _is_keeping_comments(self) -> bool:
+        """Of ``SQL_KEEP_COMMENTS`` in ingot-sql."""
+        return False
 
     def _get_placeholder(self, number: int) -> str:
         return "?"

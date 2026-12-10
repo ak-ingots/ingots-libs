@@ -61,6 +61,9 @@ not extend to the next. Never merge a pull request: the user does
   commit so the PR shows what will land. The `Co-Authored-By` trailer goes
   in the branch commit only: GitHub carries it to the end of the squash
   commit, after the description.
+- A design and its code are proven before they land: nothing of them is
+  committed or released until the code works on checkouts in every package
+  the design names; then their pull requests are opened together.
 - Before pushing a branch, rebase it onto the current `main` and run
   `make check`; pushing what CI will reject only wastes a run.
 - After the user merges, switch to `main`, pull and delete the local branch.
@@ -111,6 +114,18 @@ mode, Sonnet out of it. Each step goes to the model it needs, the agents in
 
 An agent starts with none of the conversation: its prompt carries what was
 decided. An agent cannot call another one; the session chains them.
+
+## Context
+
+At a boundary, a slice done, a release out, the topic changed, remind the
+user to `/clear`; before that, write to memory what a new session needs.
+
+## Compact instructions
+
+Keep: the pull requests open and which wait for a merge; the commits and
+tags that wait for an approval; the changes left uncommitted, by
+repository; the agents at work and their step; the decisions of the user
+not yet written into a design or a rule.
 
 ## Ecosystem rules
 

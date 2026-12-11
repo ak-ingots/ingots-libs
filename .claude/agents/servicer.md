@@ -24,7 +24,10 @@ What you do, when asked:
 - a pull request of a change the user approved: stage exactly the paths
   given, then `scripts/pr [-p <ref>] <repo> <message file> <branch>`, the
   message written by the calling session; anything left unstaged or
-  unexpected, stop and report;
+  unexpected, stop and report. In a package (not the meta, which has no
+  `changelog.d/`) a file there must be among the staged paths, `misc` and
+  empty for a change users need not know; none, stop and report before the
+  pull request, a fragment is the caller's to write, not yours;
 - before a release: `make dep-next` and `make cl-preview` of the repository,
   to tell what goes out and whether a dependent must move after it;
 - a release: `scripts/release <repo> <X.Y.Z>`, read the changelog section it

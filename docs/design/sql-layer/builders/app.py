@@ -5,21 +5,20 @@ two dialects.
 """
 
 import typing as t
-from collections.abc import Sequence
 
 from backends_stub import (
     MysqlDatabase,
-    MysqlSqlInsertBuilder,
-    MysqlSqlQueriesUnit,
-    MysqlSqlTemplateBuilder,
+    MysqlInsertBuilder,
+    MysqlQueriesUnit,
     MysqlStatement,
+    MysqlTemplate,
     PostgresqlDatabase,
 )
 from ingots_stub import Slot
 from sql_stub import (
     BaseSqlDatabase,
+    BaseSqlTemplate,
     Column,
-    Sql,
     SqlDatabasesUnit,
     SqlName,
     SqlProject,
@@ -46,45 +45,45 @@ async def save_user[DialectType](
 async def find_age[DialectType](
     db: BaseSqlDatabase[t.Any, DialectType], name: str
 ) -> int | None:
-    # a query of its own: a template, its names quoted by the dialect
-    statement = db.queries.sql.build(
-        Sql[tuple[int]](
-            "SELECT {} FROM {} WHERE {} = {}",
-            SqlName(Users.age.name),
-            SqlName(Users.NAME),
-            SqlName(Users.name.name),
-            name,
-        )
+    # a query of its own: the unit gives a template of the backend;
+    # the annotation names the row
+    template: BaseSqlTemplate[DialectType, tuple[int]] = db.queries.create_template(
+        "SELECT {} FROM {} WHERE {} = {}"
+    )
+    statement = template.build(
+        SqlName(Users.age.name),
+        SqlName(Users.NAME),
+        SqlName(Users.name.name),
+        name,
     )
     async with db.transaction() as tx:
         row = await tx.fetch_one(statement)
     return None if row is None else row[0]
 
 
-# an application: a builder of its own, once for the master and the replica
-class ShopSqlInsertBuilder(MysqlSqlInsertBuilder):
+# an application that knows its backend: the BaseSqlTemplate of it, declared once
+OLDER = MysqlTemplate("age >= {}")
+NAMES = MysqlTemplate[tuple[str]]("SELECT name FROM users WHERE {} AND name <> {}")
+
+
+def find_names(min_age: int, but: str) -> MysqlStatement[tuple[str]]:
+    # a statement is a fragment of another one
+    return NAMES.build(OLDER.build(min_age), but)
+
+
+# a builder of its own, once for the master and the replica
+class ShopInsertBuilder(MysqlInsertBuilder):
     @t.override
-    def _compose(
-        self, table: type[Table], values: Sequence[tuple[t.Any, ...]]
-    ) -> Sql[t.Any]:
-        return Sql("{} /* shop */", super()._compose(table, values))
+    def _get_verb(self) -> str:
+        return "INSERT IGNORE INTO"
 
 
-class ShopSqlTemplateBuilder(MysqlSqlTemplateBuilder):
-    """Keeps the comments: the tags of the shop reach the log of the server."""
-
-    @t.override
-    def _is_keeping_comments(self) -> bool:
-        return True
-
-
-class ShopSqlQueriesUnit(MysqlSqlQueriesUnit):
-    sql = Slot(ShopSqlTemplateBuilder)
-    dml_insert = Slot(ShopSqlInsertBuilder)
+class ShopQueriesUnit(MysqlQueriesUnit):
+    dml_insert = Slot(ShopInsertBuilder)
 
 
 class ShopDatabase(MysqlDatabase):
-    queries = Slot(ShopSqlQueriesUnit)
+    queries = Slot(ShopQueriesUnit)
 
 
 class ShopSqlDatabasesUnit(SqlDatabasesUnit):

@@ -4,10 +4,16 @@ no server. mypy refuses the lines of ``mistakes.py``.
 """
 
 import asyncio
+import typing as t
 
-from app import ShopProject, Users, build_report, find_age, save_user
-from backends_stub import SqliteProject
-from sql_stub import Sql, SqlName, SqlStatementError
+from app import ShopProject, Users, build_report, find_age, find_names, save_user
+from backends_stub import (
+    MysqlTemplate,
+    PostgresqlTemplate,
+    SqliteProject,
+    SqliteTemplate,
+)
+from sql_stub import BaseSqlTemplate, SqlName, SqlStatementError
 
 
 async def main() -> None:
@@ -28,13 +34,28 @@ async def main() -> None:
             pass
         else:
             raise AssertionError(unfit)
+    queries = db.queries
+    for name in ("a\0",):
+        try:
+            queries.create_template("SELECT {}").build(SqlName(name))
+        except SqlStatementError:
+            pass
+        else:
+            raise AssertionError(name)
+    for params in ((), (1, 2)):
+        try:
+            queries.create_template("SELECT {}").build(*params)
+        except SqlStatementError:
+            pass
+        else:
+            raise AssertionError(params)
     await project.shut_down()
 
     shop = ShopProject()
     mysql = shop.sql.databases.default
     postgresql = shop.sql.databases.analytics
     assert build_report(shop).text == (
-        "INSERT INTO `users` (`name`, `age`) VALUES (%s, %s) /* shop */"
+        "INSERT IGNORE INTO `users` (`name`, `age`) VALUES (%s, %s)"
     )
     upsert = (Users, ("bee", 30))
     assert mysql.queries.dml_upsert.build(*upsert).text == (
@@ -45,44 +66,40 @@ async def main() -> None:
         'INSERT INTO "users" ("name", "age") VALUES (%s, %s)'
         ' ON CONFLICT ("name") DO UPDATE SET "age" = excluded."age"'
     )
-    # psycopg reads every % of the text, of a name too
-    like = Sql("SELECT {} WHERE a LIKE 'b%'", SqlName("10%"))
-    assert postgresql.queries.sql.build(like).text == (
-        """SELECT "10%%" WHERE a LIKE 'b%%'"""
+    assert mysql.queries.ddl_create_table.build(Users).text == (
+        "CREATE TABLE `users` (`name` VARCHAR(255), `age` INTEGER,"
+        " PRIMARY KEY (`name`))"
     )
-    # a literal passes as written, a comment gives way to a space
-    braces = Sql("""SELECT '{}', '{{1,2}}', "{x}", {{}}, {} -- {}""", 1)
-    assert db.queries.sql.build(braces).text == (
-        """SELECT '{}', '{{1,2}}', "{x}", {}, ?  """
-    )
-    try:  # no placeholder inside quotes: the value has no place
-        db.queries.sql.build(Sql("SELECT '{}'", " OR 1=1 -- "))
+    assert "bee" not in repr(mysql.queries.dml_upsert.build(*upsert))
+
+    # a fragment: spliced between spaces, its values in their order
+    names = find_names(18, "bee")
+    assert names.text == ("SELECT name FROM users WHERE  age >= %s  AND name <> %s")
+    assert names.values == (18, "bee")
+    # psycopg reads every % of the text, of a name too; mysql-connector only %s
+    assert MysqlTemplate("SELECT {}").build(SqlName("10%")).text == "SELECT `10%`"
+    try:
+        MysqlTemplate("SELECT {}").build(SqlName("a%s"))
     except SqlStatementError:
         pass
     else:
-        raise AssertionError("a value into quotes")
-    for text in ("{name}", "{", "}", "{:}", "{!r}", "{0}", "'a", "a'''", "/* x"):
-        try:
-            db.queries.sql.build(Sql(text))
-        except SqlStatementError:
-            pass
-        else:
-            raise AssertionError(text)
-    assert "bee" not in repr(mysql.queries.dml_upsert.build(*upsert))
-    assert db.queries.sql.build(Sql("SELECT/* c */1")).text == "SELECT 1"
-    assert db.queries.sql.build(Sql("SELECT /*! x */ 1")).text == "SELECT   1"
-    for hint in ("SELECT /*+ x */ 1",):
-        try:
-            db.queries.sql.build(Sql(hint))
-        except SqlStatementError:
-            pass
-        else:
-            raise AssertionError(hint)
-    # one entity a database
-    replica = shop.sql.databases.replica
-    assert (
-        replica.queries.dml_insert is not shop.sql.databases.default.queries.dml_insert
-    )
+        raise AssertionError("a placeholder in a name")
+    assert PostgresqlTemplate("SELECT {}").build(SqlName("10%")).text == 'SELECT "10%%"'
+
+    common = ["'", '"', "`", "$", "--", "/*", "\0", "{", "}", "{0}", "{{}}", "{}1"]
+    refused: list[tuple[type[BaseSqlTemplate[t.Any, t.Any]], list[str]]] = [
+        (SqliteTemplate, ["[", "?", ":a", "@a", "#a"]),
+        (MysqlTemplate, ["#", "%"]),
+        (PostgresqlTemplate, ["%"]),
+    ]
+    for cls, own in refused:
+        for mark in common + own:
+            try:  # a bad template fails where it is declared
+                cls(f"SELECT {mark}")
+            except SqlStatementError:
+                pass
+            else:
+                raise AssertionError((cls, mark))
     print("ok")
 
 

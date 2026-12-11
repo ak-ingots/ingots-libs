@@ -7,9 +7,8 @@ transaction. It knows no backend. The pool, the errors of the driver and
 
 import contextlib
 import dataclasses
-import re
 import typing as t
-from collections.abc import AsyncIterator, Iterable, Sequence
+from collections.abc import AsyncIterator, Sequence
 
 from ingots_stub import Component, Entity, Project, Slot, Unit
 
@@ -20,33 +19,6 @@ class SqlError(Exception):
 
 class SqlStatementError(SqlError):
     """A statement unfit, found while built: a bug of its code."""
-
-
-class Sql[RowType = tuple[t.Any, ...]]:
-    """
-    A template, of no dialect: ``{}`` marks a value, bound; a value that is a
-    ``Sql`` is a fragment, one that is a ``SqlName`` a name, quoted.
-    """
-
-    __slots__ = ("_text", "_values")
-
-    def __init__(self, text: t.LiteralString, *values: t.Any) -> None:
-        self._text = text
-        self._values = values
-
-    @property
-    def text(self) -> str:
-        return self._text
-
-    @property
-    def values(self) -> tuple[t.Any, ...]:
-        return self._values
-
-    @classmethod
-    def join(cls, parts: Iterable["Sql[t.Any]"]) -> "Sql[t.Any]":
-        """The fragments, a comma between them."""
-        given = tuple(parts)
-        return cls(", ".join("{}" for _ in given), *given)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -65,6 +37,64 @@ class Statement[DialectType, RowType = tuple[t.Any, ...]]:
 
     text: str
     values: tuple[t.Any, ...] = dataclasses.field(default=(), repr=False)
+
+
+type SqlValue = str | int | float | bytes | None
+
+
+class BaseSqlTemplate[DialectType, RowType = tuple[t.Any, ...]]:
+    """
+    A template of one backend: ``{}`` marks a param of ``build``. It reads
+    no SQL, so it refuses what could change the place of a placeholder:
+    literals, quoted names, comments.
+
+    Give the text from your own code alone, data of outside as params, names
+    as ``SqlName``: the check catches slips, not an f-string. Test each new
+    template on a real database.
+    """
+
+    FORBIDDEN: t.ClassVar[tuple[str, ...]] = ("'", '"', "`", "$", "--", "/*", "\0")
+
+    __slots__ = ("_parts",)
+
+    def __init__(self, text: t.LiteralString) -> None:
+        parts = text.split("{}")
+        for mark in (*self.FORBIDDEN, "{", "}"):
+            if any(mark in part for part in parts):
+                raise SqlStatementError(f"{mark!r} in a template: {text!r}")
+        # ``?1`` is a numbered placeholder of SQLite, and ``%s1`` is ``$11``
+        # to PostgreSQL
+        if any(part[:1].isdigit() for part in parts[1:]):
+            raise SqlStatementError(f"a digit right after {{}}: {text!r}")
+        self._parts = tuple(parts)
+
+    @t.final
+    def build(
+        self, *params: "SqlValue | SqlName | Statement[DialectType, t.Any]"
+    ) -> Statement[DialectType, RowType]:
+        if len(params) != len(self._parts) - 1:
+            raise SqlStatementError("the params do not match the placeholders")
+        text = [self._parts[0]]
+        values: list[t.Any] = []
+        for param, part in zip(params, self._parts[1:]):
+            if isinstance(param, Statement):
+                text.append(f" {param.text} ")
+                values.extend(param.values)
+            elif isinstance(param, SqlName):
+                if "\0" in param.name:
+                    raise SqlStatementError("a NUL in a name")
+                text.append(self._quote_name(param.name))
+            else:
+                text.append(self._get_placeholder())
+                values.append(param)
+            text.append(part)
+        return Statement("".join(text), tuple(values))
+
+    def _get_placeholder(self) -> str:
+        raise NotImplementedError
+
+    def _quote_name(self, name: str) -> str:
+        raise NotImplementedError
 
 
 # the tables, no more than the builders need of the draft in ``sql/schema``
@@ -90,174 +120,101 @@ class Table:
 # the builders: ``build`` of each takes what its statement needs; no state,
 # what a build carries goes through the private methods
 class BaseSqlBuilder[DialectType](Entity):
-    parent: "SqlQueriesUnit[DialectType]"
+    parent: "BaseSqlQueriesUnit[DialectType]"
 
-    def _render(self, sql: Sql[t.Any]) -> Statement[DialectType, t.Any]:
-        return self.parent.sql.build(sql)
-
-
-# a literal or a quoted name, a comment, a placeholder, a doubled brace, or
-# what is refused: a lone brace, a quote or a comment not closed
-_TOKENS = r"""('(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|/\*(?s:.*?)\*/|\{\}|\{\{|\}\}|/\*|[{}'"])"""
+    def _template(self, text: str) -> BaseSqlTemplate[DialectType]:
+        return self.parent.create_template(text)
 
 
-class SqlTemplateBuilder[DialectType](BaseSqlBuilder[DialectType]):
-    """
-    A template as the dialect reads it; the other builders render through it,
-    so that the placeholders and the quotes of a dialect are written once.
-    """
-
-    TOKENS: t.ClassVar[re.Pattern[str]] = re.compile(_TOKENS)
-
-    def build[RowType](self, sql: Sql[RowType]) -> Statement[DialectType, RowType]:
-        text: list[str] = []
-        values: list[t.Any] = []
-        self._build_into(sql, text, values)
-        return Statement("".join(text), tuple(values))
-
-    def _build_into(
-        self, sql: Sql[t.Any], text: list[str], values: list[t.Any]
-    ) -> None:
-        parts = self.TOKENS.split(sql.text)
-        literals, tokens = parts[::2], parts[1::2]
-        if tokens.count("{}") != len(sql.values):
-            raise SqlStatementError("the values do not match the placeholders")
-        given = iter(sql.values)
-        text.append(self._escape_literal(literals[0]))
-        for token, literal in zip(tokens, literals[1:]):
-            if token == "{}":
-                self._build_value(next(given), text, values)
-            elif token in ("{{", "}}"):
-                text.append(token[0])
-            elif token in ("{", "}", "'", '"', "/*"):
-                raise SqlStatementError("a brace, a quote or a comment left open")
-            elif token.startswith(("--", "/*")) and (
-                token.startswith("/*!") or not self._is_keeping_comments()
-            ):
-                if token.startswith("/*+"):
-                    raise SqlStatementError("a hint, dropped with the comments")
-                text.append(" ")
-            else:  # opaque: braces in it are its own
-                text.append(self._escape_literal(token))
-            text.append(self._escape_literal(literal))
-
-    def _build_value(self, value: t.Any, text: list[str], values: list[t.Any]) -> None:
-        if isinstance(value, Sql):
-            self._build_into(value, text, values)
-        elif isinstance(value, SqlName):
-            text.append(self._escape_literal(self._quote_name(value.name)))
-        else:
-            values.append(value)
-            text.append(self._get_placeholder(len(values)))
-
-    def _is_keeping_comments(self) -> bool:
-        """Of ``SQL_KEEP_COMMENTS`` in ingot-sql."""
-        return False
-
-    def _get_placeholder(self, number: int) -> str:
-        return "?"
-
-    def _escape_literal(self, text: str) -> str:
-        return text
-
-    def _quote_name(self, name: str) -> str:
-        return '"' + name.replace('"', '""') + '"'
+def _slots(number: int) -> str:
+    return ", ".join(["{}"] * number)
 
 
-def _names(columns: Iterable[Column]) -> Sql[t.Any]:
-    return Sql.join(Sql("{}", SqlName(c.name)) for c in columns)
-
-
-def _row(table: type[Table], row: tuple[t.Any, ...]) -> Sql[t.Any]:
-    if len(row) != len(table.columns):
-        raise SqlStatementError("a row does not match the columns")
-    return Sql("({})", Sql.join(Sql("{}", value) for value in row))
+def _names(columns: Sequence[Column]) -> list[SqlName]:
+    return [SqlName(c.name) for c in columns]
 
 
 class SqlInsertBuilder[DialectType](BaseSqlBuilder[DialectType]):
-    """Inserts the rows in one statement."""
+    """Inserts the rows in one statement: the same on every backend."""
 
     def build(
         self, table: type[Table], values: Sequence[tuple[t.Any, ...]]
     ) -> Statement[DialectType]:
         if not values:
             raise SqlStatementError("an insert of no rows")
-        return self._render(self._compose(table, values))
-
-    def _compose(
-        self, table: type[Table], values: Sequence[tuple[t.Any, ...]]
-    ) -> Sql[t.Any]:
-        return Sql(
-            "INSERT INTO {} ({}) VALUES {}",
-            SqlName(table.NAME),
-            _names(table.columns),
-            Sql.join(_row(table, row) for row in values),
+        width = len(table.columns)
+        if any(len(row) != width for row in values):
+            raise SqlStatementError("a row does not match the columns")
+        rows = ", ".join([f"({_slots(width)})"] * len(values))
+        template = self._template(
+            f"{self._get_verb()} {{}} ({_slots(width)}) VALUES {rows}"
         )
+        return template.build(
+            SqlName(table.NAME),
+            *_names(table.columns),
+            *(item for row in values for item in row),
+        )
+
+    def _get_verb(self) -> str:
+        return "INSERT INTO"
 
 
 class SqlUpsertBuilder[DialectType](BaseSqlBuilder[DialectType]):
     """
-    Inserts the row, or updates the one of its key. ``ON CONFLICT``, of
-    SQLite and PostgreSQL; MySQL builds its own.
+    Inserts the row, or updates the one of its key. The dialects differ in
+    the whole statement: each backend writes its ``build``.
     """
 
     def build(
         self, table: type[Table], value: tuple[t.Any, ...]
     ) -> Statement[DialectType]:
+        raise NotImplementedError
+
+    def _split(
+        self, table: type[Table], value: tuple[t.Any, ...]
+    ) -> tuple[list[Column], list[Column]]:
+        """The keys and the others; refuses what no upsert takes."""
         keys = [c for c in table.columns if c.is_key]
         others = [c for c in table.columns if not c.is_key]
         if not keys or not others:
             raise SqlStatementError("an upsert needs a key and another column")
-        return self._render(self._compose(table, value, keys, others))
-
-    def _compose(
-        self,
-        table: type[Table],
-        value: tuple[t.Any, ...],
-        keys: list[Column],
-        others: list[Column],
-    ) -> Sql[t.Any]:
-        return Sql(
-            "INSERT INTO {} ({}) VALUES {} ON CONFLICT ({}) DO UPDATE SET {}",
-            SqlName(table.NAME),
-            _names(table.columns),
-            _row(table, value),
-            _names(keys),
-            Sql.join(
-                Sql("{} = excluded.{}", SqlName(c.name), SqlName(c.name))
-                for c in others
-            ),
-        )
+        if len(value) != len(table.columns):
+            raise SqlStatementError("a row does not match the columns")
+        return keys, others
 
 
 class SqlCreateTableBuilder[DialectType](BaseSqlBuilder[DialectType]):
     def build(self, table: type[Table]) -> Statement[DialectType]:
         keys = [c for c in table.columns if c.is_key]
-        parts = [
-            Sql("{} {}", SqlName(c.name), self._get_type(c)) for c in table.columns
-        ]
+        parts = [f"{{}} {self._get_type(c)}" for c in table.columns]
+        names = [SqlName(c.name) for c in table.columns]
         if keys:
-            parts.append(Sql("PRIMARY KEY ({})", _names(keys)))
-        return self._render(
-            Sql("CREATE TABLE {} ({})", SqlName(table.NAME), Sql.join(parts))
-        )
+            parts.append(f"PRIMARY KEY ({_slots(len(keys))})")
+            names += _names(keys)
+        template = self._template(f"CREATE TABLE {{}} ({', '.join(parts)})")
+        return template.build(SqlName(table.NAME), *names)
 
-    def _get_type(self, column: Column) -> Sql[t.Any]:
+    def _get_type(self, column: Column) -> str:
         if column.type is int:
-            return Sql("INTEGER")
-        return Sql("TEXT")
+            return "INTEGER"
+        return "TEXT"
 
 
-class SqlQueriesUnit[DialectType](Unit):
+class BaseSqlQueriesUnit[DialectType](Unit):
     """
-    The builders of a dialect, a backend's in a subclass: each declared
-    again where the dialect differs. The defaults are of no use unbound.
+    The queries of a dialect, a backend's in a subclass: its ``BaseSqlTemplate`` and its
+    builders, each declared again.
     """
 
-    sql: "Slot[SqlTemplateBuilder[DialectType]]"
     dml_insert: "Slot[SqlInsertBuilder[DialectType]]"
     dml_upsert: "Slot[SqlUpsertBuilder[DialectType]]"
     ddl_create_table: "Slot[SqlCreateTableBuilder[DialectType]]"
+
+    def create_template(
+        self, text: t.LiteralString
+    ) -> BaseSqlTemplate[DialectType, t.Any]:
+        """A template of the backend, for code of any dialect; one each call."""
+        raise NotImplementedError
 
 
 # the database
@@ -283,7 +240,7 @@ class SqlTransaction[ConnectionType, DialectType]:
 class BaseSqlDatabase[ConnectionType, DialectType](Unit, Component):
     """A component, for its pool, that is a node: a unit, of its builders."""
 
-    queries: "Slot[SqlQueriesUnit[DialectType]]"
+    queries: "Slot[BaseSqlQueriesUnit[DialectType]]"
 
     @t.final
     @contextlib.asynccontextmanager

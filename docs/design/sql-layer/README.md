@@ -1,9 +1,9 @@
-# ingot-sql: statements of a dialect and their builders
+# ingot-sql: statements, the BaseSqlTemplate of a backend, builders
 
 - Status: Accepted
 - Packages: ingot-sql, ingot-mysql, ingot-postgresql; later a SQL storage of
   ingot-auth
-- Date: 2026-12-07
+- Date: 2026-12-10
 - ADRs: [0004](../../adr/0004-static-composition-with-typed-slots.md),
   [0005](../../adr/0005-addons-ship-contract-tests.md),
   [0007](../../adr/0007-code-layout-and-naming.md),
@@ -13,26 +13,36 @@
   [0018](../../adr/0018-check-a-redeclared-slot-by-its-kind.md)
 
 Slice 5 of [sql-databases](../sql-databases/README.md), and a change of what
-it built: `db.compile(Sql)` gives way to builders.
+it built: `db.compile(BaseSqlTemplate)` gives way to builders.
 
 ## Problem
 
-The runners take a template, `Sql`, and the database turns it into the text
+The runners take a template, `BaseSqlTemplate`, and the database turns it into the text
 of its driver on the way. The template binds values and nothing else: a name
 of a table cannot be given to it, and where the dialects differ, an upsert,
 the types of a `CREATE TABLE`, the quotes, it has no place for the
-difference. An addon on SQL would write its storage three times. The
-statement of a backend has to be built apart and before it is run, by
-something of that backend.
+difference. An addon on SQL would write its storage three times.
+
+The first answer read the template as each server does, its literals, quoted
+names and comments, to keep a value out of them. It was too much to get
+right: injections were found on the servers alone. Instead, three narrow and
+simple levels, even at the price of more code:
+
+1. `Statement`: the text of one dialect and the values, what the runners take.
+2. `BaseSqlTemplate`, a class a backend: a template whose `{}` it replaces by the rules
+   of its driver, and which reads no SQL.
+3. The builders: ready typical statements, `ddl_*`, `dml_*`, `dql_*`,
+   `dcl_*`, `tcl_*`.
 
 Not an ORM: no session, no change tracking, no lazy relation. One call of a
 builder is one statement, and the statement is there to see.
 
 ## Actors
 
-- The author of an application: runs statements, changes a builder.
+- The author of an application: runs statements, writes templates, changes a
+  builder.
 - The author of an addon on SQL: writes a storage once for any dialect.
-- The author of a backend: declares the builders of its dialect.
+- The author of a backend: declares the `BaseSqlTemplate` and the builders of its dialect.
 
 ## Stories
 
@@ -40,20 +50,23 @@ builder is one statement, and the statement is there to see.
 |---|---|---|---|
 | 1 | author of an application | I run a statement built before, and see its text with no database. | now |
 | 2 | author of an application | A statement of one dialect given to another database is refused by mypy. | now |
-| 3 | author of an application | I build a query of my own from a template, names of tables and columns included. | now |
+| 3 | author of an application | I write a query of my own once, as a template, and build statements by it, names of tables and columns included. | now |
 | 4 | author of an addon | I write a storage once, for whatever database the application plugs. | now |
-| 5 | author of an addon | I insert, upsert and create a table without knowing the dialect. | now |
-| 6 | author of an application | I change a builder once, for a master and its replicas. | now |
-| 7 | author of a backend | I declare only what my dialect does differently. | now |
+| 5 | author of an addon | I insert, upsert and create a table without knowing the dialect. | later, a slice a builder |
+| 6 | author of an application | I change a builder once, for a master and its replicas. | later, with the builders |
+| 7 | author of a backend | I write a builder for my dialect, and share what the dialects share. | later, with the builders |
 | 8 | author of an application | Select, update, delete, the DDL of a migration. | later |
-| 9 | author of an application | Typed tables, a row as a record. | later |
+| 9 | author of an application | A table as a class with insert, select, update, delete. | far later, a fourth level maybe |
 
 ## Rules and examples
 
+### Level 1: `Statement`
+
 - Rule: the runners take a `Statement`, never a template nor a `str`. One
-  written by hand is as good: the builders cover the typical queries, CRUD,
-  not every query.
-  - Example: `tx.execute(Sql("DELETE FROM users"))`: refused by mypy.
+  written by hand is as good: the builders cover the typical queries, not
+  every query.
+  - Example: `tx.execute(MysqlTemplate("DELETE FROM users"))`: refused by mypy,
+    `.build()` is missing.
 - Rule: a statement carries its dialect, a marker of types alone:
   `Statement[Mysql, RowType]`, `MysqlStatement[RowType]` its alias.
   - Example: a statement built by a PostgreSQL database, executed on a MySQL
@@ -62,58 +75,113 @@ builder is one statement, and the statement is there to see.
   - Where the dialect is `Any`, as `SqlProject.sql.databases.default` is,
     nothing is checked: a project of a backend, or code generic over the
     dialect, is checked.
-- Rule: a database holds the builders of its dialect, `db.queries`; no code
-  of a backend and no router. Each database has its own entities of them: a
-  master and four replicas make five sets, stateless, created on first use.
+
+### Level 2: `BaseSqlTemplate`
+
+- Rule: a class a backend, `MysqlTemplate[RowType](BaseSqlTemplate[Mysql, RowType])`,
+  `SqliteTemplate`, `PostgresqlTemplate`. An object of it is a template alone, made
+  anywhere, declared once, and checked when made: a bad one at the top of a
+  module fails at its import.
+- Rule: `build(*params)` gives a `Statement`. A `{}` takes one param, in
+  order:
+  - a value, bound by the placeholder of the driver;
+  - an `SqlName`, put into the text, quoted by the class;
+  - a `Statement` of the same dialect, a fragment: its text between two
+    spaces, its values in their place. The placeholders of the three drivers
+    are positional, so a fragment needs no renumbering.
+  - Example: `NAMES.build(OLDER.build(18), "bee")`.
+  - Params that do not match the placeholders in number:
+    `SqlStatementError`.
+- Rule: a template is refused, `SqlStatementError`, if its text holds what
+  could change the place of a placeholder or add one of the driver. No config
+  turns it off.
+
+  | Backend | Refused |
+  |---|---|
+  | all | `'`, `"`, backtick, `$`, `--`, `/*`, NUL, a brace outside `{}` |
+  | MySQL | `#`, `%` |
+  | PostgreSQL | `%` |
+  | SQLite | `[`, `?`, `:`, `@`, `#` |
+
+  - Example: `SELECT '{}'`: refused, where the released `compile` lets a
+    value out of the quotes on MySQL.
+  - So is a digit right after `{}`: `?1` is a numbered placeholder of
+    SQLite, `%s1` is `$11` to PostgreSQL.
+  - A literal is a value: `LIKE {}` with `"b%"`; modulo is `MOD()`.
+- Rule: the text of a template is code of its author alone, `t.LiteralString`;
+  data of outside goes as params, names as `SqlName`. The check catches
+  slips, not an f-string: mypy takes any `str` for `LiteralString`. Each new
+  template is tested on a real database. The docstring of `BaseSqlTemplate` and the README
+  of each package say so.
+- Rule: a value is of `SqlValue`, the types every driver binds: `str`, `int`,
+  `float`, `bytes`, `None`. A date, a `UUID`, a `Decimal` is given as one of
+  them by the code that has it. So mypy refuses a fragment of another
+  dialect. At run time the type of a value is not checked, it would cost on
+  every call: another one goes to the driver, which refuses what it cannot
+  bind.
+- Rule: a NUL in a name is refused: libpq ends a statement at it. A value is
+  bound whatever it holds; the server may refuse it, PostgreSQL a NUL in a
+  `str`, not in `bytes`.
+- Rule: what a driver reads in the text it reads in a name too: psycopg every
+  `%`, so its class doubles it; mysql-connector `%s` alone, which a name of
+  MySQL is refused for.
+- Rule: a value is never escaped by ingots: SQLite and PostgreSQL bind it on
+  the server, mysql-connector escapes it into the text on the client. A name
+  is quoted by the `BaseSqlTemplate` of the backend, the one escaping of ours.
+- Rule: code written for any dialect takes its template from the database,
+  `db.queries.create_template(text)`, of the class of the backend. The row is
+  named by the annotation:
+  `names: BaseSqlTemplate[DialectType, tuple[str]]`. Code that knows its
+  backend uses `MysqlTemplate` itself.
+- Rule: nothing keeps the templates: each call makes one, and how many live,
+  where and how long is for the code that makes them.
+- Rule: the promise is of the `Statement` built: no value in its text.
+
+### Level 3: builders
+
+- Rule: a database holds the queries of its dialect, `db.queries`; no code of
+  a backend and no router. Each database has its own entities of them: a
+  master and four replicas make five sets, created on first use.
 - Rule: the route is the attribute,
   `db.queries.dml_insert.build(Users, values)`; nothing is dispatched by a
   type at run time.
-- Rule: `build` of a builder takes what its statement needs, plain arguments,
-  no object of parameters. A builder keeps no state: what a build carries
-  goes through its private methods, its own affair.
-- Rule: an attribute of a builder starts with the group of its statement,
-  some thirty builders to come: `ddl_` (`ddl_create_table`), `dml_`
-  (`dml_insert`, `dml_upsert`), `dql_` (select), `dcl_`, `tcl_`; their
-  modules by the same groups, `queries/ddl/`, `queries/dml/`. `sql`, the
-  template, is of none.
-- Rule: the other builders render through `queries.sql`, so the placeholder,
-  the quotes and the escaping of a dialect are written once.
-- Rule: the promise is of the `Statement` a builder gives: no value in its
-  text, no injection. What it is put together from, templates, parts, state,
-  is the builder's own and may change.
-- Rule: values are bound; names are quoted by the dialect, given as
-  `SqlName`; the text of a template is code.
-  - Example: PostgreSQL on psycopg doubles every `%`, one of a name too.
-- Rule: a string literal and a quoted name of a template pass as written; `{}` is a placeholder outside them alone, `{{` and `}}` the braces
-  there. What they are is of the dialect: its quotes and what escapes in them,
-  what starts its comments, whether they nest.
-  - Example: `'{}'` given a value: refused. Rendered as a placeholder, as the
-    released `compile` does, it lets a value out of the quotes on MySQL.
-- Rule: a fragment never changes what the text around it means. A state
-  machine reads each text for its placeholders, then the whole statement
-  once more: its literals, quoted names and comments must be those of the
-  texts, at their places. The prototype, reading each fragment by a pattern,
-  is short of this.
-- A dialect tells what to read in `SYNTAX`, an `SqlSyntax`: its quotes
-  (`SqlQuote`), comments and the placeholders of its driver. Data of reading
-  alone; what a statement is written as stays in the hooks and the builders.
-- Rule: the driver reads in the text of a statement the placeholders the
-  builder put there and no other, else refused: none inside a literal or a
-  comment, no `?` nor `?1` of the author, none glued out of two texts.
-- Rule: a comment of a template does not reach the driver: a space takes its
-  place, braces in it neither placeholders nor doubled. What is not read by
-  the server cannot be read there otherwise than here. An optimizer hint,
-  `/*+`, is refused then: dropped silently, it would change what the query
-  does.
-  - `SQL_KEEP_COMMENTS = True`, of the configs of ingot-sql, false by
-    default, keeps them as written, for the tags of a log or the hints. The
-    hook of a builder reading it is overridden to keep them for one database.
-  - The code of MySQL and MariaDB in a comment, `/*!` and `/*M!`, is left out
-    always: the server ends it elsewhere than the first `*/`, and a value got
-    out of its quotes so. Such code is written without the comment.
-- Rule: a builder refuses unfit arguments before the driver, `SqlStatementError`:
-  an insert of no rows, a row that does not match the columns, an upsert with
-  no key.
+- Rule: `build` of a builder takes what its statement needs, plain
+  arguments, no object of parameters, and gives a `Statement` of its backend.
+  A builder keeps no state.
+- Rule: what to do with that `Statement` is for the code around: execute it,
+  or give it as a fragment to a query of its own.
+- Rule: an attribute starts with the group of its statement, some thirty
+  builders to come: `ddl_` (`ddl_create_table`), `dml_` (`dml_insert`,
+  `dml_upsert`), `dql_` (select), `dcl_`, `tcl_`; their modules by the same
+  groups, `queries/ddl/`, `queries/dml/`.
+- Rule: the promise of a builder is its `Statement`: no value in its text,
+  no injection. What it does inside and how, its `BaseSqlTemplate`, parts and hooks, is
+  its own affair and may change.
+- Rule: a builder refuses unfit arguments before the driver,
+  `SqlStatementError`: an insert of no rows, an upsert with no key, a row
+  that does not match the columns.
+
+## How a builder is made
+
+Each builder is a slice of its own, in this order:
+
+1. Fix the one statement wanted.
+2. Fix the bounds of its variation, which are the parameters of `build`: a
+   select without subqueries and joins, say.
+3. Write it for each backend, and compare.
+4. Decide the base: a skeleton with hooks where the statement is the same,
+   `NotImplementedError` where it is not.
+5. One to four pull requests: the base, and each of SQLite, MySQL and
+   PostgreSQL that needs one.
+6. Add its row to the table below.
+
+The three of the prototype show the shapes; their slices fix the bounds.
+
+| Builder | Statement | Parameters | Base |
+|---|---|---|---|
+| `dml_insert` | `INSERT INTO t (a, b) VALUES (…), (…)` | table, rows | skeleton, `_get_verb` |
+| `dml_upsert` | `ON CONFLICT` of SQLite and PostgreSQL, `ON DUPLICATE KEY` of MySQL | table, row | `NotImplementedError` |
+| `ddl_create_table` | `CREATE TABLE t (…, PRIMARY KEY (…))` | table | skeleton, `_get_type` |
 
 ## Flows
 
@@ -121,11 +189,11 @@ builder is one statement, and the statement is there to see.
 sequenceDiagram
     participant Code
     participant Builder as db.queries.dml_upsert
-    participant Template as db.queries.sql
+    participant BaseSqlTemplate as MysqlTemplate
     participant Tx as Transaction
     Code->>Builder: build(Users, value)
-    Builder->>Template: build(Sql of the dialect)
-    Template-->>Code: Statement[Mysql]
+    Builder->>BaseSqlTemplate: build(*params)
+    BaseSqlTemplate-->>Code: Statement[Mysql]
     Code->>Tx: execute(statement)
 ```
 
@@ -139,40 +207,49 @@ core, `backends_stub.py` SQLite (run on `sqlite3`), MySQL and PostgreSQL
 An addon, once for any dialect:
 
 ```python
-async def save_user[DialectType](
-    db: BaseSqlDatabase[t.Any, DialectType], name: str, age: int
-) -> None:
-    statement = db.queries.dml_upsert.build(Users, (name, age))
-    async with db.transaction() as tx:
-        await tx.execute(statement)
-
-
-# a query of its own, from a template
-statement = db.queries.sql.build(
-    Sql[tuple[int]](
-        "SELECT {} FROM {} WHERE {} = {}",
-        SqlName("age"), SqlName("users"), SqlName("name"), name,
+async def find_age[DialectType](
+    db: BaseSqlDatabase[t.Any, DialectType], name: str
+) -> int | None:
+    template: BaseSqlTemplate[DialectType, tuple[int]] = db.queries.create_template(
+        "SELECT {} FROM {} WHERE {} = {}"
     )
-)
+    statement = template.build(
+        SqlName("age"), SqlName("users"), SqlName("name"), name
+    )
+    async with db.transaction() as tx:
+        row = await tx.fetch_one(statement)
+    return None if row is None else row[0]
+
+
+statement = db.queries.dml_upsert.build(Users, (name, age))
 ```
 
-An application, a builder of its own for the master and the replica:
+An application that knows its backend:
 
 ```python
-class ShopSqlInsertBuilder(MysqlSqlInsertBuilder):
+OLDER = MysqlTemplate("age >= {}")
+NAMES = MysqlTemplate[tuple[str]]("SELECT name FROM users WHERE {} AND name <> {}")
+
+
+def find_names(min_age: int, but: str) -> MysqlStatement[tuple[str]]:
+    return NAMES.build(OLDER.build(min_age), but)
+```
+
+A builder of its own, for the master and the replica:
+
+```python
+class ShopInsertBuilder(MysqlInsertBuilder):
     @t.override
-    def _compose(
-        self, table: type[Table], values: Sequence[tuple[t.Any, ...]]
-    ) -> Sql[t.Any]:
-        return Sql("{} /* shop */", super()._compose(table, values))
+    def _get_verb(self) -> str:
+        return "INSERT IGNORE INTO"
 
 
-class ShopSqlQueriesUnit(MysqlSqlQueriesUnit):
-    dml_insert = Slot(ShopSqlInsertBuilder)
+class ShopQueriesUnit(MysqlQueriesUnit):
+    dml_insert = Slot(ShopInsertBuilder)
 
 
 class ShopDatabase(MysqlDatabase):
-    queries = Slot(ShopSqlQueriesUnit)
+    queries = Slot(ShopQueriesUnit)
 
 
 class ShopSqlDatabasesUnit(SqlDatabasesUnit):
@@ -187,67 +264,70 @@ class Mysql:
     """The marker of the dialect."""
 
 
-class MysqlSqlTemplateBuilder(SqlTemplateBuilder[Mysql]):
-    # SYNTAX, _get_placeholder, _quote_name, _escape_literal
+class MysqlTemplate[RowType = tuple[t.Any, ...]](BaseSqlTemplate[Mysql, RowType]):
+    FORBIDDEN = (*BaseSqlTemplate.FORBIDDEN, "#", "%")
+    # _get_placeholder, _quote_name
+
+
+class MysqlQueriesUnit(BaseSqlQueriesUnit[Mysql]):
+    dml_insert = Slot(MysqlInsertBuilder)
     ...
 
-
-class MysqlSqlInsertBuilder(SqlInsertBuilder[Mysql]):
-    pass  # as the default, and a class still
-
-
-class MysqlSqlQueriesUnit(SqlQueriesUnit[Mysql]):
-    sql = Slot(MysqlSqlTemplateBuilder)
-    dml_insert = Slot(MysqlSqlInsertBuilder)
-    ...
+    @t.override
+    def create_template(self, text: t.LiteralString) -> MysqlTemplate[t.Any]:
+        return MysqlTemplate(text)
 
 
 class MysqlDatabase(BaseSqlDatabase[Connection, Mysql]):
-    queries = Slot(MysqlSqlQueriesUnit)
+    queries = Slot(MysqlQueriesUnit)
 ```
 
 What changes in the core:
 
-- `BaseSqlDatabase[ConnectionType, DialectType](Unit, Component)`: a
-  component need not be a leaf. `Component` is its life, configured
-  asynchronously and shut down; `Unit` its place, a node of the tree, here
-  of its builders. Tried on ingots as released: the project opens and shuts
-  it down, the builders are at `sql.databases.default.queries.sql`.
-- `SqlTransaction.execute`, `fetch_one`, `fetch_all` take a
-  `Statement[DialectType, RowType]`.
-- `db.compile`, `_get_placeholder` and `_escape_literal` of the database go,
-  the two hooks to `SqlTemplateBuilder`.
-- `sql/queries/`: `SqlQueriesUnit`, `BaseSqlBuilder`, the builders.
-  `BaseSqlBuilder` gives the rendering and no `build`: each builder has a
-  signature of its own.
-- Names: `SqlInsertBuilder`, `MysqlSqlInsertBuilder` of a backend; the group
-  is in the slot and the module, not in the class.
+- `BaseSqlTemplate` is the base of level 2; `SqlTemplateBuilder`, the reading of literals
+  and comments, its data of a dialect and `SQL_KEEP_COMMENTS`, none of them
+  released, go.
+- `BaseSqlQueriesUnit` has `create_template(text)`.
+- `BaseSqlDatabase[ConnectionType, DialectType]`, a unit and a component,
+  and the runners taking a `Statement` stay as released in 0.12.0.
 
-Checked by mypy: the dialect and the type of a row, the arguments of a
-builder. At the creation of the project: the slots. At run time: what a
-builder is given. Not checked: a backend that forgets a slot of the queries unit fails
-at its first use, so the contract builds by each.
+Checked by mypy: the dialect and the type of a row, the dialect of a
+fragment, the arguments of a builder. When a template is made: its text. At
+the creation of the project: the slots. At run time: the number of params,
+what a builder is given. Not checked: a backend that forgets a slot of the
+queries unit fails at its first use, so the contract builds by each.
 
 ## Threats
 
 | Category | Threat | Answer |
 |---|---|---|
-| Tampering | a value put into the text | values are bound; `Sql` takes code, `SqlName` quotes |
-| Tampering | a `Statement` made by hand from an f-string | a legitimate way, the builders covering the typical queries alone; its text is on its author |
+| Tampering | a value put into the text | a value is a param, bound; a name is an `SqlName`, quoted |
+| Tampering | a quote or a comment of a template moving a placeholder into a literal | refused when the template is made |
+| Tampering | an f-string given to `BaseSqlTemplate`, or a `Statement` made by hand from one | on its author: no check can tell it; the docstring and the README say so |
 | Information disclosure | values in a log | `repr(Statement)` shows the text alone |
 | Denial of service | an insert of rows past the limit of parameters of a driver | the caller batches; the builder does not split: one call, one statement |
 
 ## Pre-mortem
 
+- No literal in a template is in the way: `''`, `INTERVAL '1 day'`. A value
+  takes most places; the rest is a `Statement` by hand, and a mark is lifted
+  only by a design.
 - The builders grow into a query language: a builder is one statement with
-  fixed parts; the rest is a template.
-- Too much to write for a backend, a class a builder a dialect: the classes
-  are one line, and the contract tells one missing.
+  fixed parts.
+- Too much to write for a backend: accepted, simple code over a clever core.
 - The type of the dialect is in the way of an addon: it is one type
   parameter, and `Any` turns it off.
 
 ## Alternatives
 
+- `db.queries.sql(text)`, one object a text, kept in the unit: the process
+  would keep every text given to it.
+- Read the template as the server does: built first; the rules of each
+  server are many, and two injections were found on a server alone.
+- A function with `lru_cache`, `mysql(text, *params)`: the template is read at
+  its first call, and has no place of its declaration; an object has.
+- Check the template at the first `build`: lazy state, and a bad template
+  found late.
 - The builders in the core, routed by a code of the backend: a registry keyed
   by a string, and a place to add an implementation in from outside.
 - `project.sql.queries`, one a project: a project has databases of two
@@ -256,54 +336,36 @@ at its first use, so the contract builds by each.
   statement of any row", a type parameter takes no parameter of its own.
 - `Slot(SqlInsertBuilder[Mysql])`, no classes of a backend: mypy lets it by,
   and it is no class at run time.
-- The database a `SlotsOwner`, no unit: a node that is not named one, a gap
-  in the chain of units, and the two hooks of `Unit` written again.
 - An object of parameters a builder, `build(parameters)`: it was to tell the
-  queries apart, which the slot does; made to be taken apart at once, thirty
-  classes and names more.
+  queries apart, which the slot does.
 - Units of the groups, `queries.dml.insert`: the subtree of a database three
   levels deep instead of two, a class more in every backend and every
   replacement. A prefix groups as well.
-- `DIALECT: ClassVar` of data, one compiler reading it: a difference of
-  structure, an upsert, does not fit in data.
 
 ## Open questions
 
 1. A query of an addon that differs by dialect, none of the builders of the
    core: how its builder gets into the units of the backends. Until one is
-   met, an addon writes templates and uses the core builders.
+   met, an addon writes templates.
 2. The tables: `Table` and `Column` here are the least the builders need.
+   They are to be the entities of `sql.schema.<space>.<table>.<column>`: the
+   builders and a query of one's own take their names there, as `SqlName`.
    The draft of `sql/schema` has `Space`, `PkColumn`, `FkColumn`; an earlier
-   idea, a typed `Column[V]` whose table is its record too (story 9), its
-   `where` by `Column.eq(value)`. Also the columns of an insert, all of the
-   table here, and the type of a row of `values`, any tuple here. To be
-   designed with select, story 8, the columns of an insert with slice 3.
-
-3. A placeholder against a quote on a driver that substitutes on the client:
-   `'a'{}` becomes `'a''v'`, one literal of MySQL. The value stays inside,
-   the meaning changes: ingot-mysql is to refuse it, slice 1, pull request 3.
+   idea, a typed `Column[V]` whose table is its record too (story 9). Also
+   the type of a row of `values`, any tuple here. To be designed with the
+   builders.
+3. A type of one driver, an array or JSON of psycopg, is not in `SqlValue`: a
+   wider union of that backend, when one is needed.
 
 ## Slices
 
-Slice 1 is four linked pull requests, each green on its own:
+1. ingot-sql: `BaseSqlTemplate` of level 2, `SqliteTemplate`, `db.queries.create_template`;
+   the
+   reading of templates goes. A breaking one, not released before 3.
+2. ingot-mysql and ingot-postgresql on a checkout of that ingot-sql: their
+   `BaseSqlTemplate` and queries unit, tested on their servers.
+3. The releases: ingot-sql, then ingot-mysql, ingot-postgresql.
 
-1. ingot-sql, the core: `sql/queries/` with `SqlQueriesUnit`,
-   `SqlTemplateBuilder`, `SqlName`, the literals and comments, `Statement` of
-   a dialect. It adds alone: the runners and `db.compile` stay, so that SQLite
-   runs as before.
-2. ingot-sql, `contrib/aiosqlite`: the queries of SQLite, and the switch: the
-   runners take a `Statement`, `db.compile` and the hooks of the database go,
-   the contract moves. Then the release, a breaking one.
-3. ingot-mysql, on that release: its `sql/queries/` and the tests of its
-   dialect. A release.
-4. ingot-postgresql, the same.
-
-Between 2 and 3, found on the way: ingot-sql again, the comments dropped and
-`SQL_KEEP_COMMENTS`, a release; ingot-mysql and ingot-postgresql take that
-one.
-
-Then, each a slice:
-
-2. `dml_insert`, `dml_upsert`, `ddl_create_table` and the tables they need.
-3. Select, update, delete, once their design is added here.
-4. A SQL storage of ingot-auth, one for the three backends.
+Then, each a slice by "How a builder is made": `dml_insert`, `dml_upsert`,
+`ddl_create_table` and the tables they need; select, update, delete; a SQL
+storage of ingot-auth, one for the three backends.

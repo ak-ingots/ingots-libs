@@ -9,15 +9,15 @@ import typing as t
 from ingots_stub import Slot
 from sql_stub import (
     BaseSqlDatabase,
+    BaseSqlQueriesUnit,
+    BaseSqlTemplate,
     Column,
-    Sql,
     SqlCreateTableBuilder,
     SqlDatabasesUnit,
     SqlInsertBuilder,
     SqlName,
     SqlProject,
-    SqlQueriesUnit,
-    SqlTemplateBuilder,
+    SqlStatementError,
     SqlUnit,
     SqlUpsertBuilder,
     Statement,
@@ -47,34 +47,61 @@ type MysqlStatement[RowType = tuple[t.Any, ...]] = Statement[Mysql, RowType]
 type PostgresqlStatement[RowType = tuple[t.Any, ...]] = Statement[Postgresql, RowType]
 
 
-# SQLite: the defaults of the core are its dialect. A slot takes a class,
-# ``SqlInsertBuilder[Sqlite]`` is none, though mypy lets it by: a class a
-# builder, empty where the dialect is the default
-class SqliteSqlTemplateBuilder(SqlTemplateBuilder[Sqlite]):
+# SQLite. A slot takes a class, ``SqlInsertBuilder[Sqlite]`` is none, though
+# mypy lets it by: a class a builder, empty where the default does
+class SqliteTemplate[RowType = tuple[t.Any, ...]](BaseSqlTemplate[Sqlite, RowType]):
+    # SQLite reads ``?``, ``:a``, ``@a``, ``#a`` as placeholders of its own
+    FORBIDDEN = (*BaseSqlTemplate.FORBIDDEN, "[", "?", ":", "@", "#")
+
+    @t.override
+    def _get_placeholder(self) -> str:
+        return "?"
+
+    @t.override
+    def _quote_name(self, name: str) -> str:
+        return '"' + name.replace('"', '""') + '"'
+
+
+class SqliteInsertBuilder(SqlInsertBuilder[Sqlite]):
     pass
 
 
-class SqliteSqlInsertBuilder(SqlInsertBuilder[Sqlite]):
+class SqliteUpsertBuilder(SqlUpsertBuilder[Sqlite]):
+    @t.override
+    def build(self, table: type[Table], value: tuple[t.Any, ...]) -> Statement[Sqlite]:
+        keys, others = self._split(table, value)
+        columns = ", ".join(["{}"] * len(value))
+        conflict = ", ".join(["{}"] * len(keys))
+        updates = ", ".join(["{} = excluded.{}"] * len(others))
+        template = self._template(
+            f"INSERT INTO {{}} ({columns}) VALUES ({columns})"
+            f" ON CONFLICT ({conflict}) DO UPDATE SET {updates}"
+        )
+        return template.build(
+            SqlName(table.NAME),
+            *(SqlName(c.name) for c in table.columns),
+            *value,
+            *(SqlName(c.name) for c in keys),
+            *(SqlName(c.name) for c in others for _ in range(2)),
+        )
+
+
+class SqliteCreateTableBuilder(SqlCreateTableBuilder[Sqlite]):
     pass
 
 
-class SqliteSqlUpsertBuilder(SqlUpsertBuilder[Sqlite]):
-    pass
+class SqliteQueriesUnit(BaseSqlQueriesUnit[Sqlite]):
+    dml_insert = Slot(SqliteInsertBuilder)
+    dml_upsert = Slot(SqliteUpsertBuilder)
+    ddl_create_table = Slot(SqliteCreateTableBuilder)
 
-
-class SqliteSqlCreateTableBuilder(SqlCreateTableBuilder[Sqlite]):
-    pass
-
-
-class SqliteSqlQueriesUnit(SqlQueriesUnit[Sqlite]):
-    sql = Slot(SqliteSqlTemplateBuilder)
-    dml_insert = Slot(SqliteSqlInsertBuilder)
-    dml_upsert = Slot(SqliteSqlUpsertBuilder)
-    ddl_create_table = Slot(SqliteSqlCreateTableBuilder)
+    @t.override
+    def create_template(self, text: t.LiteralString) -> SqliteTemplate[t.Any]:
+        return SqliteTemplate(text)
 
 
 class SqliteDatabase(BaseSqlDatabase[sqlite3.Connection, Sqlite]):
-    queries = Slot(SqliteSqlQueriesUnit)
+    queries = Slot(SqliteQueriesUnit)
 
     _connection: sqlite3.Connection
 
@@ -121,90 +148,124 @@ class SqliteProject(SqlProject):
     sql = Slot(SqliteSqlUnit)
 
 
-# MySQL: its placeholder, quotes and upsert
-class MysqlSqlTemplateBuilder(SqlTemplateBuilder[Mysql]):
+# MySQL: its placeholder, quotes, upsert and the type of a key
+class MysqlTemplate[RowType = tuple[t.Any, ...]](BaseSqlTemplate[Mysql, RowType]):
+    # ``#`` starts a comment; ``%s`` is the placeholder of the driver
+    FORBIDDEN = (*BaseSqlTemplate.FORBIDDEN, "#", "%")
+
     @t.override
-    def _get_placeholder(self, number: int) -> str:
+    def _get_placeholder(self) -> str:
         return "%s"
 
     @t.override
     def _quote_name(self, name: str) -> str:
+        # mysql-connector replaces every %s by a value and unescapes no %%
+        if "%s" in name:
+            raise SqlStatementError("a placeholder of the driver in a name")
         return "`" + name.replace("`", "``") + "`"
 
 
-class MysqlSqlUpsertBuilder(SqlUpsertBuilder[Mysql]):
+class MysqlInsertBuilder(SqlInsertBuilder[Mysql]):
+    pass
+
+
+class MysqlUpsertBuilder(SqlUpsertBuilder[Mysql]):
     @t.override
-    def _compose(
-        self,
-        table: type[Table],
-        value: tuple[t.Any, ...],
-        keys: list[Column],
-        others: list[Column],
-    ) -> Sql[t.Any]:
-        return Sql(
-            "INSERT INTO {} ({}) VALUES ({}) AS new ON DUPLICATE KEY UPDATE {}",
+    def build(self, table: type[Table], value: tuple[t.Any, ...]) -> Statement[Mysql]:
+        _, others = self._split(table, value)
+        columns = ", ".join(["{}"] * len(value))
+        updates = ", ".join(["{} = new.{}"] * len(others))
+        template = self._template(
+            f"INSERT INTO {{}} ({columns}) VALUES ({columns}) AS new"
+            f" ON DUPLICATE KEY UPDATE {updates}"
+        )
+        return template.build(
             SqlName(table.NAME),
-            Sql.join(Sql("{}", SqlName(c.name)) for c in table.columns),
-            Sql.join(Sql("{}", item) for item in value),
-            Sql.join(
-                Sql("{} = new.{}", SqlName(c.name), SqlName(c.name)) for c in others
-            ),
+            *(SqlName(c.name) for c in table.columns),
+            *value,
+            *(SqlName(c.name) for c in others for _ in range(2)),
         )
 
 
-class MysqlSqlCreateTableBuilder(SqlCreateTableBuilder[Mysql]):
+class MysqlCreateTableBuilder(SqlCreateTableBuilder[Mysql]):
     @t.override
-    def _get_type(self, column: Column) -> Sql[t.Any]:
+    def _get_type(self, column: Column) -> str:
         # a key of TEXT is refused: a length is needed
         if column.is_key and column.type is str:
-            return Sql("VARCHAR(255)")
+            return "VARCHAR(255)"
         return super()._get_type(column)
 
 
-class MysqlSqlInsertBuilder(SqlInsertBuilder[Mysql]):
-    pass
+class MysqlQueriesUnit(BaseSqlQueriesUnit[Mysql]):
+    dml_insert = Slot(MysqlInsertBuilder)
+    dml_upsert = Slot(MysqlUpsertBuilder)
+    ddl_create_table = Slot(MysqlCreateTableBuilder)
 
-
-class MysqlSqlQueriesUnit(SqlQueriesUnit[Mysql]):
-    sql = Slot(MysqlSqlTemplateBuilder)
-    dml_insert = Slot(MysqlSqlInsertBuilder)
-    dml_upsert = Slot(MysqlSqlUpsertBuilder)
-    ddl_create_table = Slot(MysqlSqlCreateTableBuilder)
+    @t.override
+    def create_template(self, text: t.LiteralString) -> MysqlTemplate[t.Any]:
+        return MysqlTemplate(text)
 
 
 class MysqlDatabase(BaseSqlDatabase[object, Mysql]):
-    queries = Slot(MysqlSqlQueriesUnit)
+    queries = Slot(MysqlQueriesUnit)
 
 
-# PostgreSQL on psycopg: its placeholder, and every % of the text doubled
-class PostgresqlSqlTemplateBuilder(SqlTemplateBuilder[Postgresql]):
+# PostgreSQL on psycopg
+class PostgresqlTemplate[RowType = tuple[t.Any, ...]](
+    BaseSqlTemplate[Postgresql, RowType]
+):
+    # psycopg reads every ``%``
+    FORBIDDEN = (*BaseSqlTemplate.FORBIDDEN, "%")
+
     @t.override
-    def _get_placeholder(self, number: int) -> str:
+    def _get_placeholder(self) -> str:
         return "%s"
 
     @t.override
-    def _escape_literal(self, text: str) -> str:
-        return text.replace("%", "%%")
+    def _quote_name(self, name: str) -> str:
+        return '"' + name.replace('"', '""').replace("%", "%%") + '"'
 
 
-class PostgresqlSqlInsertBuilder(SqlInsertBuilder[Postgresql]):
+class PostgresqlInsertBuilder(SqlInsertBuilder[Postgresql]):
     pass
 
 
-class PostgresqlSqlUpsertBuilder(SqlUpsertBuilder[Postgresql]):
+class PostgresqlUpsertBuilder(SqlUpsertBuilder[Postgresql]):
+    # as SQLite today, written apart: each dialect moves on its own
+    @t.override
+    def build(
+        self, table: type[Table], value: tuple[t.Any, ...]
+    ) -> Statement[Postgresql]:
+        keys, others = self._split(table, value)
+        columns = ", ".join(["{}"] * len(value))
+        conflict = ", ".join(["{}"] * len(keys))
+        updates = ", ".join(["{} = excluded.{}"] * len(others))
+        template = self._template(
+            f"INSERT INTO {{}} ({columns}) VALUES ({columns})"
+            f" ON CONFLICT ({conflict}) DO UPDATE SET {updates}"
+        )
+        return template.build(
+            SqlName(table.NAME),
+            *(SqlName(c.name) for c in table.columns),
+            *value,
+            *(SqlName(c.name) for c in keys),
+            *(SqlName(c.name) for c in others for _ in range(2)),
+        )
+
+
+class PostgresqlCreateTableBuilder(SqlCreateTableBuilder[Postgresql]):
     pass
 
 
-class PostgresqlSqlCreateTableBuilder(SqlCreateTableBuilder[Postgresql]):
-    pass
+class PostgresqlQueriesUnit(BaseSqlQueriesUnit[Postgresql]):
+    dml_insert = Slot(PostgresqlInsertBuilder)
+    dml_upsert = Slot(PostgresqlUpsertBuilder)
+    ddl_create_table = Slot(PostgresqlCreateTableBuilder)
 
-
-class PostgresqlSqlQueriesUnit(SqlQueriesUnit[Postgresql]):
-    sql = Slot(PostgresqlSqlTemplateBuilder)
-    dml_insert = Slot(PostgresqlSqlInsertBuilder)
-    dml_upsert = Slot(PostgresqlSqlUpsertBuilder)
-    ddl_create_table = Slot(PostgresqlSqlCreateTableBuilder)
+    @t.override
+    def create_template(self, text: t.LiteralString) -> PostgresqlTemplate[t.Any]:
+        return PostgresqlTemplate(text)
 
 
 class PostgresqlDatabase(BaseSqlDatabase[object, Postgresql]):
-    queries = Slot(PostgresqlSqlQueriesUnit)
+    queries = Slot(PostgresqlQueriesUnit)

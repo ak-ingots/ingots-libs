@@ -6,10 +6,11 @@ from app import ShopProject
 from backends_stub import (
     Mariadb,
     MysqlStatement,
+    MysqlTemplate,
     PostgresqlStatement,
     SqliteStatement,
 )
-from sql_stub import BaseSqlDatabase, Sql, Statement
+from sql_stub import BaseSqlDatabase, Statement
 
 
 async def use(
@@ -26,10 +27,13 @@ async def use(
         await tx.execute(mariadb)  # a dialect of MySQL
         await tx.execute(sqlite)  # error: of SQLite
         await tx.execute(postgresql)  # error: of PostgreSQL
-        await tx.execute(Sql("DELETE FROM users"))  # error: not built
+        await tx.execute(MysqlTemplate("DELETE FROM users"))  # error: not built
         await tx.execute("DELETE FROM users")  # error: not built
-        report = analytics.queries.sql.build(Sql("SELECT 1"))
+        report = analytics.queries.create_template("SELECT 1").build()
         await tx.execute(report)  # error: built for the other database
+    where = MysqlTemplate("SELECT 1 WHERE {}")
+    where.build(mariadb)
+    where.build(postgresql)  # error: a fragment of PostgreSQL
     async with analytics.transaction() as tx2:
         row = await tx2.fetch_one(postgresql)
         if row is not None:
@@ -39,6 +43,6 @@ async def use(
 async def crossed[A, B](
     a: BaseSqlDatabase[t.Any, A], b: BaseSqlDatabase[t.Any, B]
 ) -> None:
-    statement = a.queries.sql.build(Sql("SELECT 1"))
+    statement = a.queries.create_template("SELECT 1").build()
     async with b.transaction() as tx:
         await tx.execute(statement)  # error: of the dialect of a

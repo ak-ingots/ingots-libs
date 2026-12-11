@@ -52,7 +52,7 @@ builder is one statement, and the statement is there to see.
 | 2 | author of an application | A statement of one dialect given to another database is refused by mypy. | now |
 | 3 | author of an application | I write a query of my own once, as a template, and build statements by it, names of tables and columns included. | now |
 | 4 | author of an addon | I write a storage once, for whatever database the application plugs. | now |
-| 5 | author of an addon | I insert, upsert and create a table without knowing the dialect. | later, a slice a builder |
+| 5 | author of an addon | I insert and upsert without knowing the dialect. | later, a slice a builder |
 | 6 | author of an application | I change a builder once, for a master and its replicas. | later, with the builders |
 | 7 | author of a backend | I write a builder for my dialect, and share what the dialects share. | later, with the builders |
 | 8 | author of an application | Select, update, delete, the DDL of a migration. | later |
@@ -142,16 +142,16 @@ builder is one statement, and the statement is there to see.
 - Rule: a database holds the queries of its dialect, `db.queries`; no code of
   a backend and no router. Each database has its own entities of them: a
   master and four replicas make five sets, created on first use.
-- Rule: the route is the attribute,
-  `db.queries.dml_insert.build(Users, values)`; nothing is dispatched by a
-  type at run time.
+- Rule: the route is the attribute, `db.queries.dml_insert.build(users,
+  (users.uid, users.name), rows)`; nothing is dispatched by a type at
+  run time.
 - Rule: `build` of a builder takes what its statement needs, plain
   arguments, no object of parameters, and gives a `Statement` of its backend.
   A builder keeps no state.
 - Rule: what to do with that `Statement` is for the code around: execute it,
   or give it as a fragment to a query of its own.
 - Rule: an attribute starts with the group of its statement, some thirty
-  builders to come: `ddl_` (`ddl_create_table`), `dml_` (`dml_insert`,
+  builders to come: `ddl_` (those of the migrations), `dml_` (`dml_insert`,
   `dml_upsert`), `dql_` (select), `dcl_`, `tcl_`; their modules by the same
   groups, `queries/ddl/`, `queries/dml/`.
 - Rule: the promise of a builder is its `Statement`: no value in its text,
@@ -179,9 +179,11 @@ The three of the prototype show the shapes; their slices fix the bounds.
 
 | Builder | Statement | Parameters | Base |
 |---|---|---|---|
-| `dml_insert` | `INSERT INTO t (a, b) VALUES (…), (…)` | table, rows | skeleton, `_get_verb` |
-| `dml_upsert` | `ON CONFLICT` of SQLite and PostgreSQL, `ON DUPLICATE KEY` of MySQL | table, row | `NotImplementedError` |
-| `ddl_create_table` | `CREATE TABLE t (…, PRIMARY KEY (…))` | table | skeleton, `_get_type` |
+| `dml_insert` | `INSERT INTO t (a, b) VALUES (…), (…)` | table, columns, rows | skeleton, `_get_verb` |
+| `dml_upsert` | `ON CONFLICT` of SQLite and PostgreSQL, `ON DUPLICATE KEY` of MySQL | table, columns, key, row | `NotImplementedError` |
+
+`ddl_create_table` waits for the migrations: the schema holds no types nor
+constraints.
 
 ## Flows
 
@@ -191,7 +193,7 @@ sequenceDiagram
     participant Builder as db.queries.dml_upsert
     participant BaseSqlTemplate as MysqlTemplate
     participant Tx as Transaction
-    Code->>Builder: build(Users, value)
+    Code->>Builder: build(users, columns, key, row)
     Builder->>BaseSqlTemplate: build(*params)
     BaseSqlTemplate-->>Code: Statement[Mysql]
     Code->>Tx: execute(statement)
@@ -221,7 +223,9 @@ async def find_age[DialectType](
     return None if row is None else row[0]
 
 
-statement = db.queries.dml_upsert.build(Users, (name, age))
+statement = db.queries.dml_upsert.build(
+    users, (users.name, users.age), (users.name,), (name, age)
+)
 ```
 
 An application that knows its backend:
@@ -347,13 +351,10 @@ queries unit fails at its first use, so the contract builds by each.
 1. A query of an addon that differs by dialect, none of the builders of the
    core: how its builder gets into the units of the backends. Until one is
    met, an addon writes templates.
-2. The tables: `Table` and `Column` here are the least the builders need.
-   They are to be the entities of `sql.schema.<space>.<table>.<column>`: the
-   builders and a query of one's own take their names there, as `SqlName`.
-   The draft of `sql/schema` has `Space`, `PkColumn`, `FkColumn`; an earlier
-   idea, a typed `Column[V]` whose table is its record too (story 9). Also
-   the type of a row of `values`, any tuple here. To be designed with the
-   builders.
+2. The tables and columns are of [sql-schema](../sql-schema/README.md);
+   `Table` and `Column` of the prototype here are the least the builders
+   need, older than that design, which replaces them. Open: the type of
+   a row of `values`, any tuple here.
 3. A type of one driver, an array or JSON of psycopg, is not in `SqlValue`: a
    wider union of that backend, when one is needed.
 
@@ -366,6 +367,6 @@ queries unit fails at its first use, so the contract builds by each.
    `BaseSqlTemplate` and queries unit, tested on their servers.
 3. The releases: ingot-sql, then ingot-mysql, ingot-postgresql.
 
-Then, each a slice by "How a builder is made": `dml_insert`, `dml_upsert`,
-`ddl_create_table` and the tables they need; select, update, delete; a SQL
+Then, each a slice by "How a builder is made": `dml_insert`, `dml_upsert`, on
+the tables of [sql-schema](../sql-schema/README.md); select, update, delete; a SQL
 storage of ingot-auth, one for the three backends.

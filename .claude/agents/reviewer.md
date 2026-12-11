@@ -24,7 +24,9 @@ Look for, in this order:
 2. The design not followed: a story, a rule or a decision of the design the
    code misses or contradicts; the API sketch and the code apart.
 3. The rules of the ecosystem: the ADRs named in `CLAUDE.md` (layout and
-   naming, slots, contracts, errors with `args`), comments that tell what
+   naming, slots, contracts, errors with `args`), a service of a class left
+   in a method or in the body of `__init_subclass__` instead of a function
+   of the module, comments that tell what
    the code says, a TODO without an issue, `t.cast` where an annotation in
    the class would do, a missing changelog fragment.
 4. Tests that do not test what their name says, that repeat what the code

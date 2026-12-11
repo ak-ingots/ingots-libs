@@ -2,13 +2,11 @@
 
 Guidance for Claude Code in the Ingots meta repository and every ecosystem
 repository cloned next to it. Keep it under 200 lines; link to the ADRs and
-READMEs instead of repeating them. Each package repository has its own
-`CLAUDE.md` that works without this one; rules stated here for the whole
-ecosystem are repeated there only when a package needs them in isolation.
-Its sections are the same in every package: What this is, Layout,
-Commands, Commits and GitHub (one text), Rules (the shared ones first, then
-"Of this package"), Design. A part too large for it gets a `CLAUDE.md` of
-its own, and the map of a large package goes to
+READMEs instead of repeating them. A session of the ecosystem starts here, so
+a package `CLAUDE.md` repeats nothing of this one nor of the ADRs: it holds
+what is of its package, sections What this is, Layout, Commands, Rules (of
+this package), Design, and points here for the rest. A part too large for it
+gets a `CLAUDE.md` of its own, and the map of a large package goes to
 `docs/contributing/architecture.md`; the build keeps every `CLAUDE.md` out
 of the wheel (`wheel-exclude`).
 
@@ -129,51 +127,17 @@ not yet written into a design or a rule.
 
 ## Ecosystem rules
 
-Decided in [docs/adr](docs/adr/README.md); the essentials:
+Decided in [docs/adr](docs/adr/README.md), the index naming each by its
+topic: read those of the area you touch, before the code. A decision that
+spans repositories gets an ADR here (process in 0001): English, `Proposed`
+until the user accepts it. The rules with no ADR:
 
-- Linux is the target, macOS a by-product, Windows unsupported (0002).
-- Flat layout; a library is built and tested as a wheel outside the
-  repository (0003).
-- Composition by inheritance and typed slots (0004), a slot
-  declared again checked by its kind (0018); addons ship contract
-  tests run by every consumer (0005), under `testing/contracts` (0010); design
-  principles and their priority (0006); code layout and naming: member and module order, verbs for
-  methods, `Base` for incomplete classes, prefixed mixin members, a service
-  working on a class a module function, not a method, the
-  parameters of an operation next to it, the data of a package in `data.py` (0007); a
-  class of ingots suffixed by its role, or by its kind where it has none
-  (`*Unit`, `*Operation`), a dataclass bare (0014).
-- An addon changing the state of its entities keeps an activity log of its
-  own, in its own storage, of one shape, written in the transaction of the
-  change; its entities keep no who nor when (0015).
-- A storage is of an owner, keyed by its uid, or global; a transaction of
-  one owner, `transaction(owner=...)`; across owners in idempotent steps;
-  random uids; the region in the token and the gateway alone (0021).
-- A feature that adds or changes an API, a flow or a domain gets a design
-  first, `docs/design/<topic>/README.md` from `docs/design/template.md`: its
-  stories by actor, accepted by the code of their consumers in a prototype
-  checked by `make check-prototypes`; the code comes after the user accepts
-  it, in slices, each with its first consumer (0012).
 - Tooling: uv with `uv_build`, `make` as the entrypoint (`make check` runs
   every check, `make all` builds), stdlib `unittest`, black, isort
   (`profile = "black"`, the modules of a stand in `known_local_folder`),
-  flake8, `mypy --strict`. Test coverage is a check too: `make coverage` (coverage.py,
-  `branch = true`, `fail_under = 99`, `if t.TYPE_CHECKING:` and
-  `raise NotImplementedError` excluded) runs in `make check` and in CI; copy
-  the setup from `ingots`.
-- A breaking release moves what depends on the package, along the tree, each in
-  a pull request and release of its own (0008): `make dep-tree` shows the tree,
-  `make dep-behind` who is behind, `make dep-next` what can move now,
-  `make dep-try OF=<package>` runs the dependents.
-- An addon shipping a gRPC contract puts a service of a subdomain into the package
-  `ingot_<name>.api.<path>.v<N>` and the file
-  `ingot_<name>/api/<path>/v<N>/<service>.proto`,
-  at that path in its own package, its code generated next to it and imported
-  as `protoc` writes it, its contrib following the subdomains of the core
-  (0009, 0011); an RPC is named as Google AIP names
-  methods, a verb then its subject, `ListTags(ListTagsRequest)`, within what
-  Buf `STANDARD` passes (0013); an API changed by one breaking release while no
-  consumer is out of the ecosystem, else in steps (0017).
+  flake8, `mypy --strict`. `make coverage` (coverage.py, `branch = true`,
+  `fail_under = 99`, `if t.TYPE_CHECKING:` and `raise NotImplementedError`
+  excluded) runs in `make check` and in CI; copy the setup from `ingots`.
 - Documentation: the meta repository lives on GitHub only. Packages publish
   Sphinx docs on Read the Docs: `ingots` is the parent project
   (`https://ingots.readthedocs.io/`), every addon a subproject under it
@@ -188,10 +152,5 @@ Decided in [docs/adr](docs/adr/README.md); the essentials:
 - A TODO names its issue of GitHub, `# TODO(#42): ...`: one without an
   issue is never done. No issue, no TODO.
 - A type is narrowed by an annotation in the class, not by `t.cast` at
-  each use: an entity its project or parent, `project: "AuthProject"`,
-  `parent: AuthProofsOwner`, a mixin too, a mixin of two projects naming a
-  type of both; an error its `args`, `args: tuple[str, int]`. `t.cast`
-  stays where no class can carry the type: a function whose parameter
-  cannot be narrowed, a value from a library or from outside.
-- A decision that spans repositories gets an ADR here (process in 0001):
-  written in English, `Proposed` until the user accepts it.
+  each use (`project: "AuthProject"`, `parent: AuthProofsOwner`, an error
+  its `args`); `t.cast` stays where no class can carry the type.

@@ -14,7 +14,9 @@ the conversation. The brief is your scope.
 
 Before writing code, read:
 
-- the `CLAUDE.md` of the repository and of the meta repository;
+- the `CLAUDE.md` of the repository and of the meta repository, and the
+  ADRs of `docs/adr/README.md` of the area, 0007 always (layout, naming,
+  imports, code habits);
 - the brief whole; in the design document, the sections it names, and
   others only when a question comes up; the prototype whole, the code of
   the consumers you build for;

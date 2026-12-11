@@ -113,6 +113,49 @@ their own.
 - **Type parameters are named after what fills them** (`EntityType`,
   `ProjectType`, `**ConstructorParams`), never `T`, `T1`, `P`.
 
+### Imports and identifiers
+
+Added 2026-12-11, written down from the conversations that decided them.
+
+- **Relative imports go at most two dots**, `from .base`, `from ..data`; a
+  deeper one is absolute (`from ingot_sql.sql.data import ...`), and so is
+  a reference in a docstring: counting dots to find a module is hard to
+  read.
+- **An entity's own identifier is `uid`, a reference to another entity
+  `<entity>_uid`** (`profile_uid`), never `id`, a builtin the IDEs flag as
+  shadowed; the stored keys too.
+
+### Code habits
+
+Added 2026-12-11. Each was decided on a real case, and costs more code than
+its shortcut.
+
+- **No computed names.** An attribute, a hook, an enum member or a key is
+  never built from a string at run time (`getattr(cls, f"_start_{flow}")`):
+  mypy cannot see it and a typo shows at run time. A typed hook or
+  attribute for each case, a default that fails closed.
+- **A developer's mistake is flagged where it is cheap and once**: at the
+  creation of a class, at startup. Never by a check on every call; there a
+  `t.cast` with a comment is the way.
+- **A dataclass is data only.** What does something is an operation, with
+  the dataclass for its parameters, or a hook of an entity.
+- **An exception** keeps `args` as the short message and then the context as
+  whole objects, composes its message in classmethod creators
+  (`for_<case>`), reads them by typed properties, and has no `__init__` of
+  its own: one with an `__init__` does not unpickle.
+- **A lazy attribute** is annotated without a default and read as
+  `try: return self._x` / `except AttributeError:` create it; no
+  `X | None = None`. A required class attribute is read directly, not by
+  `getattr(self, "X", None)`, which returns `Any` and drops the check of
+  mypy. `getattr` with a default is for an absence that is a normal branch.
+- **A variation of behaviour is an entity in a slot or an operation in a
+  group**, not a flag or a switch of configs; configs tune numbers.
+- **Slot trees stay shallow**: counted from the class a replacement is
+  declared on, two levels are fine, three so-so, four a reason to rethink;
+  a prefix (`ddl_create_table`) over a sub-unit.
+- **Tests are `unittest`**, shared setup by explicit helpers and mixins, no
+  pytest and no fixtures injected by name.
+
 ## Consequences
 
 ### Positive

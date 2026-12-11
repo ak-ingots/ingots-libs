@@ -23,7 +23,8 @@ Look for, in this order:
    an error, a check that a driver or a library does not do as assumed.
 2. The design not followed: a story, a rule or a decision of the design the
    code misses or contradicts; the API sketch and the code apart.
-3. The rules of the ecosystem: the ADRs named in `CLAUDE.md` (layout and
+3. The rules of the ecosystem: the ADRs of `docs/adr/README.md` (read 0007, 0004, 0014, 0018 and
+   those of the area; layout and
    naming, slots, contracts, errors with `args`), a service of a class left
    in a method or in the body of `__init_subclass__` instead of a function
    of the module, comments that tell what

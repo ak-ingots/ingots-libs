@@ -145,6 +145,17 @@ until the user accepts it. The rules with no ADR:
   framework's API through `intersphinx_mapping`.
 - Versioning: a static `version` in `pyproject.toml`, bumped with
   `uv version --bump`; tags are `vX.Y.Z`.
+- Changelog: every change users should know about adds a fragment to
+  `changelog.d/` (`<issue>.<type>.md` or `+<slug>.<type>.md`, see the
+  `README.md` there); `cl-check` fails CI without one. `ingots` is pinned to
+  a minor version: moving an addon to the next one is a change of its own,
+  with a fragment (ADR 0008).
+- CI runs exactly the `make` targets; a new check goes into `make check` and
+  `ci.yml` together.
+- Every override takes `@t.override` (`mypy --strict` with
+  `explicit-override`). The PUER rules of `ingots` apply to an addon too:
+  hooks start with an underscore and are overridden, not called; a protected
+  member is touched only by its class, its subclasses and its own package.
 - A comment tells what the code cannot: why it is so, a constraint from
   outside, a trap for the next change; never what the code, a name or a
   config key says already, nor the history of a change.

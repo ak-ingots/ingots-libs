@@ -30,7 +30,8 @@ Look for, in this order:
    of the module, comments that tell what
    the code says, a TODO without an issue, `t.cast` where an annotation in
    the class would do, a missing changelog fragment.
-4. Tests that do not test what their name says, that repeat what the code
+4. Tests against ADR 0007, "Tests" (read it): that do not test what their
+   name says, that repeat what the code
    does instead of what the design asks, that hide their case behind a
    hierarchy of helpers or bases; a contract case missing for a rule of the
    design.

@@ -23,6 +23,9 @@ Before writing code, read:
 
 Build:
 
+- logic that serves a class, collecting or checking what it declares in
+  `__init_subclass__`, is a function of its module taking the class, below
+  it, not a method nor a body of the hook (ADR 0007);
 - the code as the brief and the design say it, nothing of the stories
   left out; where they are silent, follow the nearest existing code and
   the ADRs, and report the choice; where the design looks wrong, stop and

@@ -34,3 +34,4 @@ metadata, like the status: they may change in a record already accepted.
 | [0020](0020-keep-the-commands-in-the-domain-of-the-cli.md) | Keep the commands in the domain of the command line, as its tree goes | design | Proposed |
 | [0021](0021-keep-the-data-of-an-owner-apart.md) | Keep the data of an owner apart, ready for regions | design, storage | Proposed |
 | [0022](0022-keep-the-callers-with-their-domains.md) | Keep the callers with their domains, the framework's anonymous bare | design | Proposed |
+| [0023](0023-create-the-dataclasses-of-a-call-cheap.md) | Create the dataclasses of a call cheap: slots, no frozen | design | Proposed |

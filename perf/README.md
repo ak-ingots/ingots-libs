@@ -21,6 +21,9 @@ and how: `ingots.perf` of ingots.
 - `check-host [--system-cpus CPUS]`: the state of the host on stdout,
   why a run refuses on stderr, exiting 1.
 - `tune-host on|off`, as root: the boost off and the cores steady, or back.
+- `dataclass-bench [--fields N]...`: the creation cost of a dataclass over
+  its configs, a table on stdout; `taskset -c N` on a quiet host
+  ([ADR 0023](../docs/adr/0023-create-the-dataclasses-of-a-call-cheap.md)).
 
 ## The contract of a stand
 

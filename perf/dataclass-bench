@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""
+The creation cost of a dataclass over the variations of its config.
+
+    perf/dataclass-bench [--fields N]... [--rounds R] [--number K]
+
+Prints a Markdown table: the time of one creation by keywords, the best of
+R rounds of K creations, in nanoseconds, and the ratio to the cheapest
+dataclass. Run it on a quiet host (perf/check-host), pinned to one core:
+`taskset -c 3 perf/dataclass-bench`. Standard library only.
+"""
+
+import argparse
+import dataclasses
+import itertools
+import sys
+import timeit
+import typing as t
+
+CONFIG_FLAGS = ("frozen", "slots", "kw_only", "eq", "repr")
+
+
+def make_fields(count: int) -> list[tuple[str, type]]:
+    return [(f"f{i}", object) for i in range(count)]
+
+
+def make_dataclass(count: int, **config: bool) -> type:
+    return dataclasses.make_dataclass(
+        "Params", make_fields(count), **config, namespace={}
+    )
+
+
+def make_plain(count: int) -> type:
+    names = [f"f{i}" for i in range(count)]
+    source = (
+        "class Plain:\n"
+        f"    __slots__ = {tuple(names)!r}\n"
+        f"    def __init__(self, *, {', '.join(names)}):\n"
+        + "".join(f"        self.{n} = {n}\n" for n in names)
+    )
+    scope: dict[str, t.Any] = {}
+    exec(source, scope)
+    return t.cast(type, scope["Plain"])
+
+
+def make_named_tuple(count: int) -> type:
+    import collections
+
+    return collections.namedtuple("Params", [f"f{i}" for i in range(count)])
+
+
+def measure(factory: t.Callable[[], object], rounds: int, number: int) -> float:
+    best = min(timeit.repeat(factory, repeat=rounds, number=number))
+    return best / number * 1e9
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
+    parser.add_argument("--fields", type=int, action="append")
+    parser.add_argument("--rounds", type=int, default=7)
+    parser.add_argument("--number", type=int, default=200_000)
+    args = parser.parse_args()
+    counts = args.fields or [3, 6]
+    print(f"Python {sys.version.split()[0]}, best of {args.rounds} rounds")
+
+    for count in counts:
+        values = {f"f{i}": i for i in range(count)}
+        rows: list[tuple[str, float]] = []
+        for combo in itertools.product((False, True), repeat=len(CONFIG_FLAGS)):
+            config = dict(zip(CONFIG_FLAGS, combo))
+            if config["repr"]:
+                continue  # repr does not touch the creation: one half is enough
+            cls = make_dataclass(count, **config)
+            label = " ".join(f for f, on in config.items() if on and f != "repr")
+            rows.append((label or "(plain)", measure(lambda: cls(**values), args.rounds, args.number)))
+        rows.append(("class with __slots__ by hand", measure(lambda c=make_plain(count): c(**values), args.rounds, args.number)))
+        named = make_named_tuple(count)
+        rows.append(("namedtuple", measure(lambda: named(**values), args.rounds, args.number)))
+        rows.append(("dict", measure(lambda: dict(**values), args.rounds, args.number)))
+        floor = min(ns for label, ns in rows if not label.startswith(("dict", "namedtuple")))
+        print(f"\n### {count} fields, creation by keywords\n")
+        print("| config | ns | x cheapest |\n|---|---:|---:|")
+        for label, ns in sorted(rows, key=lambda row: row[1]):
+            print(f"| {label} | {ns:.0f} | {ns / floor:.2f} |")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -15,7 +15,9 @@ out.
 A test checks what the design asks, never what the code happens to do. So:
 
 - read the `CLAUDE.md` of the repository and of the meta repository, the
-  ADRs of the area (`docs/adr/README.md`), the brief, the sections of the design document it names, the prototype;
+  ADRs of the area (`docs/adr/README.md`), 0007 always (naming, imports,
+  code habits, tests), the brief, the sections of the design document it
+  names, the prototype;
 - take the API from the design: its API sketch, the layout of its modules,
   the code of the consumers in the prototype; the code already in the
   repository only for what the slice extends, as its public API (names,

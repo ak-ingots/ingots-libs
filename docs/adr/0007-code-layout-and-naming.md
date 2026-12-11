@@ -153,8 +153,28 @@ its shortcut.
 - **Slot trees stay shallow**: counted from the class a replacement is
   declared on, two levels are fine, three so-so, four a reason to rethink;
   a prefix (`ddl_create_table`) over a sub-unit.
-- **Tests are `unittest`**, shared setup by explicit helpers and mixins, no
-  pytest and no fixtures injected by name.
+### Tests
+
+Added 2026-12-11: the tests follow KISS and DRY before OOP and SOLID. A
+test is read alone, when it fails.
+
+- A test reads top to bottom in its body: its data, the call, the checks.
+  No hierarchy of test cases built for reuse, no indirection a reader has
+  to follow to see what is checked.
+- DRY where it removes noise, not where it hides the case: a small helper
+  where three tests would repeat the same lines, the explicit
+  pseudo-fixtures already in use (helpers, mixins, `ProjectFixture` and
+  `ProjectTestCase` of `ingots.testing`); no framework of fixtures of our
+  own, no pytest.
+- The name of a test tells the behaviour, as the contracts do
+  (`test_a_cancellation_rolls_back`).
+- A mixin or a base of test cases is right for a contract
+  ([0005](0005-addons-ship-contract-tests.md)): the core's is run by a test
+  case that gives it its project, never rewritten.
+- A test of a backend against a server is skipped without it, and run by
+  `make integration`.
+- A test checks what the design asks, written from the brief and the public
+  API before the code, never what the code happens to do.
 
 ## Consequences
 

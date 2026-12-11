@@ -27,8 +27,7 @@ A test checks what the design asks, never what the code happens to do. So:
   examples first, then its edges: an error, a cancellation, a second call
   at the same time, an empty result, where the rule speaks of them.
 
-How a test reads (KISS and DRY, not OOP and SOLID; meta issue #121 will
-make them rules):
+How a test reads (KISS and DRY, not OOP and SOLID; ADR 0007, "Tests"):
 
 - top to bottom in its body: its data, the call, the checks; a reader sees
   what is checked without following anything else;

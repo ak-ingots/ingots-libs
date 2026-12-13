@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# fingerprint <repo> tests|code: prints a hash of the files of a
+# repository by its name (. is the meta), tests/ alone or all the rest, untracked files included, the
+# ignored ones not. The session runs it before and after an agent: the
+# tester must leave `code` as it was, the coder `tests`, which the
+# hooks of Edit and Write do not cover for Bash.
+source "$(dirname "$0")/lib.sh"
+[ $# -eq 2 ] || die "usage: fingerprint <repo> tests|code"
+enter "$1"
+case $2 in
+    tests) filter() { grep -E '^tests/'; } ;;
+    code) filter() { grep -Ev '^tests/'; } ;;
+    *) die "usage: fingerprint <repo> tests|code" ;;
+esac
+git ls-files -co --exclude-standard | filter | sort | while read -r f; do
+    [ -f "$f" ] && sha256sum "$f"
+done | sha256sum | cut -d' ' -f1

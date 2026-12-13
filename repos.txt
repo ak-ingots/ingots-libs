@@ -12,3 +12,4 @@ ingot-mysql
 ingot-postgresql
 ingot-starlette
 ingot-auth
+ingot-admin

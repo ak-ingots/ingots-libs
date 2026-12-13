@@ -90,21 +90,36 @@ mode, Sonnet out of it. Each step goes to the model it needs, the agents in
 
 1. A design, an ADR, a decision on an API: in plan mode, with the user,
    until the user accepts it; then out of plan mode the design is written.
-2. A slice of an accepted design: the agents `tester` and `implementer`,
-   given the repository and the brief of the slice the session writes:
-   what to build, the design document and its prototype, the stories, rules and
-   decisions of the document that bear on it by their numbers, what stays
-   out, what was decided in the conversation. Tests first: the agent
-   `tester` (Sonnet) writes them from the stories and rules and the API of
-   the design, before any code; then the implementer writes the code until
-   they pass, never changing a test, one it thinks wrong reported. Each
+2. A slice of an accepted design: the session reads it and the code it
+   touches, then proposes a flow with its reason in a line, and the user
+   may change it. The brief (`.claude/brief-template.md`) is written by the
+   session for each agent: it starts with none of the conversation. Each
    reads the brief and the prototype whole, of the document the sections
-   named; the change is left uncommitted. A change of a few lines the
-   session makes itself.
+   named; the change stays uncommitted.
+   - Micro: a few lines, behaviour clear, no new public API: the session
+     itself, then `make check`.
+   - Light: one repository, a rule of an existing design or ADR, no new
+     public API: `tester`, `coder`, then step 3 with the breaking of
+     a few rules; no review of the tests.
+   - Full: a new public API, a design just accepted, several repositories,
+     a security or a storage rule: `reviewer` in its mode of the design
+     (the session takes its questions to the user), `tester` (Sonnet:
+     tests from the stories, before any code, as a table story, tests, why
+     they fail), `reviewer` in its mode of the tests, `tester` fixing what
+     it finds, `coder` (Sonnet: story by story until they pass,
+     changing no test), then step 3.
+   A hook blocks the tester's write outside `tests/`, the coder's
+   inside it; `scripts/fingerprint <repo> code|tests` before and after an
+   agent shows what a Bash call changed.
+   Work and review go round twice at most, the tests and the code each:
+   what the second review still finds that matters, the brief or the
+   design is at fault, and the session takes it back to the user. A gap
+   of the brief a review finds goes into the template or the design.
 3. Before the commit: the agent `reviewer` (Opus) on the change, given the
    brief, the whole document and the prototype: it is the check against
-   the whole design, a rule the brief missed among its findings. The
-   session fixes what it finds, or asks the user, then shows the commit.
+   the whole design, a rule the brief missed among its findings, and it
+   breaks the rules in a copy to see that a test fails. The session fixes
+   what it finds, or asks the user, then shows the commit.
 4. The routine, by the agent `servicer` (Haiku): the pull request of an
    approved commit and its checks, after the merge `merged`, the release,
    the catalogue; the session writes the messages and tells it what the

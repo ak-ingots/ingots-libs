@@ -6,7 +6,8 @@
       "Bash(scripts/ci *)",
       "Bash(scripts/merged)",
       "Bash(scripts/merged *)",
-      "Bash(scripts/release *)"
+      "Bash(scripts/release *)",
+      "Bash(scripts/fingerprint *)"
     ]
   }
 }

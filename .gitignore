@@ -13,6 +13,7 @@
 !/.claude/settings.json
 !/.claude/agents/
 !/.claude/hooks/
+!/.claude/skills/
 !/.claude/brief-template.md
 !/scripts/
 !/perf/

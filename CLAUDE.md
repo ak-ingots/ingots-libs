@@ -96,6 +96,12 @@ mode, Sonnet out of it. Each step goes to the model it needs, the agents in
    session for each agent: it starts with none of the conversation. Each
    reads the brief and the prototype whole, of the document the sections
    named; the change stays uncommitted.
+   - Bugfix: the skill `debugging`, then `tester` (one test that
+     reproduces it), `coder`, `make check`; `reviewer` only for a security,
+     a storage or a public API.
+   - Improvement of code in place, behaviour kept: `make check` before,
+     the change by the session, `make check` after, then step 3; where no
+     test covers the place, Light.
    - Micro: a few lines, behaviour clear, no new public API: the session
      itself, then `make check`.
    - Light: one repository, a rule of an existing design or ADR, no new

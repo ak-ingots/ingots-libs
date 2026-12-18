@@ -118,8 +118,12 @@ mode, Sonnet out of it. Each step goes to the model it needs, the agents in
 3. Before the commit: the agent `reviewer` (Opus) on the change, given the
    brief, the whole document and the prototype: it is the check against
    the whole design, a rule the brief missed among its findings, and it
-   breaks the rules in a copy to see that a test fails. The session fixes
-   what it finds, or asks the user, then shows the commit.
+   breaks the rules in a copy to see that a test fails. The session checks
+   each finding against the code before it fixes it (a wrong one gets a
+   reasoned answer, not a change), or asks the user, then shows the commit.
+   "Done", "green", "fixed" are said only after the check ran in that turn
+   and its output was read; an agent's report is no evidence (`git status`,
+   `scripts/fingerprint`).
 4. The routine, by the agent `servicer` (Haiku): the pull request of an
    approved commit and its checks, after the merge `merged`, the release,
    the catalogue; the session writes the messages and tells it what the

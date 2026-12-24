@@ -11,9 +11,8 @@
 !/.claude/
 /.claude/*
 !/.claude/settings.json
-!/.claude/agents/
-!/.claude/hooks/
-!/.claude/skills/
+!/.claude/agents-local/
+!/.claude/standards/
 !/.claude/brief-template.md
 !/scripts/
 !/perf/

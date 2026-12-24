@@ -86,16 +86,20 @@ not extend to the next. Never merge a pull request: the user does
 
 The model of a session is `opusplan` (`.claude/settings.json`): Opus in plan
 mode, Sonnet out of it. Each step goes to the model it needs, the agents in
-`.claude/agents/` taking theirs:
+`.claude/agents/` taking theirs; `tester`, `coder`, `reviewer` and the skill
+`debugging` are generic and live in `~/.claude/` of the host, their rules
+for this ecosystem in `.claude/agents-local/<agent>.md`:
 
 1. A design, an ADR, a decision on an API: in plan mode, with the user,
    until the user accepts it; then out of plan mode the design is written.
 2. A slice of an accepted design: the session reads it and the code it
    touches, then proposes a flow with its reason in a line, and the user
    may change it. The brief (`.claude/brief-template.md`) is written by the
-   session for each agent: it starts with none of the conversation. Each
-   reads the brief and the prototype whole, of the document the sections
-   named; the change stays uncommitted.
+   session for each agent: it starts with none of the conversation, and
+   it names the keys of the standards (`Standards: python`) the agents load
+   from `~/.claude/standards/`, those of the ecosystem being in
+   `.claude/standards/`. Each reads the brief and the prototype whole, of
+   the document the sections named; the change stays uncommitted.
    - Bugfix: the skill `debugging`, then `tester` (one test that
      reproduces it), `coder`, `make check`; `reviewer` only for a security,
      a storage or a public API.

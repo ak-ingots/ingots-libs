@@ -106,6 +106,8 @@ for this ecosystem in `.claude/agents-local/<agent>.md`:
    - Improvement of code in place, behaviour kept: `make check` before,
      the change by the session, `make check` after, then step 3; where no
      test covers the place, Light.
+   - Bootstraps (the templates of a `py_bootstrap/` package): the flow of
+     `.claude/flows/bootstraps.md` here, not of `~/.claude/flows/`; read it.
    - Micro: a few lines, behaviour clear, no new public API: the session
      itself, then `make check`.
    - Light: one repository, a rule of an existing design or ADR, no new

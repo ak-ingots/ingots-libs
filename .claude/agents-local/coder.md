@@ -13,3 +13,12 @@ Its standards are in `.claude/standards/code.md`.
   `integration`). Coverage stays at or above 99%. A change of the core runs
   on its dependents too: `make dep-try OF=<repo>` in the meta repository.
 - Never touch GitHub: no `gh`, no `scripts/pr`.
+- A part that has a bootstrap is built by it, never typed by hand: look at
+  `uv run bootstrap list` in `ingots` (domain `ingots`, ids such as
+  `ingots/operation`), `describe` it, then `build --skip-existing --dest
+  <repository> ingots/<id> --name ... --parent ...`. What `build` prints
+  under `next steps` is yours to do by hand: the slot, the flags, the
+  `__init__.py` of the new test folders. Then fill in what only the task
+  knows (the flow of `_run`, the fields of the parameters). A part with no
+  bootstrap (a policy, a strategy) follows the recipes in
+  `docs/bootstraps.md` of `ingots`.

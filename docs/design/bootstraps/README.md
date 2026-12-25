@@ -1,7 +1,8 @@
 # The bootstraps of ingots
 
 - Status: Draft
-- Packages: ingots (`ingots/py_bootstrap/`)
+- Packages: ingots (`ingots/py_bootstrap/`), ingot-grpcio and ingot-starlette
+  (`<package>/py_bootstrap/`)
 - Date: 2026-12-24
 - ADRs: [0007](../../adr/0007-code-layout-and-naming.md),
   [0014](../../adr/0014-name-a-class-by-its-kind-or-its-role.md)
@@ -109,6 +110,111 @@ One release after all of them (the decision of the user); each bootstrap
 is tested by `BootstrapContractMixin`, its result by the tools of the
 project (mypy `--strict`, flake8, black, isort), as `unit` is.
 
+## The addons
+
+An addon ships the bootstraps of what its own authors write over and over,
+in `<package>/py_bootstrap/`, the domain its entry point names after the
+addon, `ingot-grpcio`, `ingot-starlette` (`ingot-grpcio/contract`). It follows the rules above
+and includes nothing of the kit; its templates and its domain test are
+those of `ingots`, built on `ingots.py_bootstrap` (`Params`, `DOTTED`), so
+an addon depends on the `ingots` that has them. `ak-py-bootstrap` joins
+its dev group.
+
+A bootstrap is offered where an application writes the thing once for each
+RPC, each endpoint, each exception, and where it has traps the author does
+not see. What is written once for an application, its `GrpcUnit`, its
+`StarletteUnit` and the subtrees `api`, `ws`, `pages`, is a recipe of the
+README of the addon, built of `unit`.
+
+### ingot-grpcio
+
+| Bootstrap | Generates | Test | Left to the author |
+|---|---|---|---|
+| `contract` | the package `<parent>/<name>/v1/` with its `__init__.py` files and `<name>.proto`: the proto package `<parent>.<name>.v1`, the service `<Name>` (no suffix, ADR 0009, 0011), one RPC `rpc`, its request and response named after it (ADR 0013) | the proto compiles by `grpc_tools.protoc` into a temporary directory, found from the installed package, not the working directory | `make proto` for the code, where it does not find the file itself; more RPCs; `buf lint` |
+| `servicer` | `<name>.py`: `<Name>Servicer(GrpcServicer, <stub>.<Name>Servicer)` with the RPC running its operation, and the binding `<Name>GrpcBinding` | a tiny server of the servicer on a free port, called by the stub | the operation in its unit, the binding in the server of the project |
+| `error-policy` | `<name>.py`: `<Name>ErrorPolicy(BaseStaticGrpcErrorPolicy)` for an exception of the domain, `CODE`, `DOMAIN`, `REASON` | an exception through the policy, the status it gives | the slot in `GrpcErrorsUnit` |
+
+`contract` and `servicer` are two because the code of the first is
+generated between them: the servicer imports `<name>_pb2_grpc`, which the
+template cannot write, and a difference between files is a difference
+between bootstraps. The order of an RPC is `contract`, `make proto`,
+`servicer`. The servicer goes into a package of its own (the transport,
+`contrib/transports/grpcio/...` in an addon), never beside the contract
+package of the same name; the tool checks no param against another, so
+this one is told in `NEXT_STEPS`. A top-level package `grpc` would hide
+grpcio, so `servicer` refuses a parent that starts with it.
+
+### ingot-starlette
+
+| Bootstrap | Generates | Test | Left to the author |
+|---|---|---|---|
+| `endpoint` | `<name>.py`: `<Name>Endpoint(StarletteEndpoint)`, `_iter_routes`, a route `POST /<name>` decoding JSON and running its operation by `project.starlette.run_operation` | a `TestClient` of a tiny project, a call and its answer | the slot in the subtree, the operation in its unit, the paths and the body |
+| `error-policy` | `<name>.py`: `<Name>ErrorPolicy(BaseStaticStarletteErrorPolicy)`, `STATUS`, `TYPE`, `TITLE` | the exception rendered as its problem | the slot in `StarletteErrorsUnit` |
+
+A subtree, `api`, `ws`, `pages`, is written once for an application: no
+bootstrap, a recipe of the README, built of `unit`. The endpoints of the
+protobuf contrib come from a contract, not from a name: later, if they
+repeat.
+
+### What the two share
+
+- `error-policy` of both takes `exception`, the dotted path to the class
+  of the domain it encodes, and imports it in the module.
+- A bootstrap that runs an operation takes `project`, the dotted path of
+  the class of its project, and `unit`, the attribute of the project that
+  holds the operations, so that `mypy` checks the call; the operation is
+  `op_<rpc>` of that unit. The test builds a tiny project with a tiny
+  unit of its own, and never imports the real one.
+
+### The project of an addon
+
+Every addon with a project ships `<addon>/project`, a project of its own
+kind over `ingots/project` (`INCLUDES = ["ingots/project"]`, no params of
+its own): the settings and logging units of the project, the class of the
+addon as its base, and the unit the application fills, where it has one.
+Where a file of the includer and one of `ingots/project` meet at a path,
+the includer's wins; the four templates (`project.py`, `settings.py`,
+`logging.py` and the unit of the addon) are copies, so the addon owns
+them and `ingots/project` stays free of any addon.
+
+| Addon | Unit besides settings and logging | Base of the project |
+|---|---|---|
+| `ingot-grpcio` | `grpcio.py` | `GrpcProject` |
+| `ingot-starlette` | `starlette.py`, `asgi.py` | `StarletteProject` |
+| `ingot-pymongo` | `mongodb.py` | `MongoDbProject` |
+| `ingot-mail` | `mail.py`, a memory mailer | `MailProject` |
+| `ingot-redis` | none | `RedisProject` |
+| `ingot-sql` | `sql.py`, SQLite | `SqliteProject` (`contrib.aiosqlite`) |
+| `ingot-mysql` | `sql.py` | `MysqlProject` |
+| `ingot-postgresql` | `sql.py` | `PostgresqlProject` |
+
+The env prefix of the flat layout is the placeholder `@ENV_CONFIGS_PREFIX@`
+on its own line (a comment in a package), so the template reads as the
+file it makes. The first form hid the newline in the value of a computed
+`prefix_line`; it was removed in `ingots` 0.41, no alias kept.
+
+### The starters of an application
+
+`ingot-auth/web` and `ingot-auth/game` are starters: a project over HTTP
+and JSON, or over gRPC, on MongoDB, Redis and SMTP, with the auth preset,
+an entry point and a test, as the `examples/web` and `examples/game` of
+the addon. They are generators: the author owns the result and bends
+it. The class of the runtime that story [auth.1.3](../auth/README.md#auth-1-3) draws
+(`AuthWebStarter` to subclass) is another way to the same need, still a
+Draft; these two do not close it. The tool is simple on purpose: a
+bootstrap makes a base and shows the direction, and the roughness is
+fixed by hand after the build.
+
+### The release of the bootstraps
+
+Addons move to the next `ingots` one by one, in the order of their
+dependencies: `ingots`, then `ingot-sql`, `ingot-mail`, `ingot-redis`,
+`ingot-pymongo`, `ingot-grpcio`, `ingot-starlette`, then `ingot-mysql` and
+`ingot-postgresql` (they pin `ingot-sql`), then `ingot-auth`. The
+`dep-behind` check of each is red until `ingot-auth` follows: expected,
+not a defect. A `wheel-test` that cannot see the version just released is
+the lag of the index: rerun it.
+
 ## Questions
 
 1. Module or package for `entity`, `component`, `operation`, `command`? A
@@ -120,3 +226,17 @@ project (mypy `--strict`, flake8, black, isort), as `unit` is.
    layouts (decided).
 4. `configs` and `logging-unit` are inside `project` for now; they become
    bootstraps of their own when a project that exists needs one of them.
+5. `servicer` and `endpoint` name their operation by `project`, `unit`
+   and `op_<name>`: the generated module fails `mypy` until the unit has
+   the operation. The proposal: so, the failure is the list of what is left
+   to wire. The other way, a module that is silent about the project and
+   runs the operation by a callable the author sets, tests worse.
+   Tried (2026-12-25), it held: the failure is the list. Two traps: an
+   operation built by `ingots/operation` returns `None`, which `mypy`
+   reports as `func-returns-value` in an endpoint, and takes its own
+   parameters, not the request message of `servicer`, which `mypy`
+   reports as `ParametersType`; both are named in `NEXT_STEPS`. `operation`
+   and `endpoint` of one name and parent write the same file, so the
+   endpoint goes into a package of its own.
+6. `grpc-client`: a project of a client, as `examples/demo/client`. Not
+   offered until a second one is written.

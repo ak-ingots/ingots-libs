@@ -9,16 +9,16 @@ import typing as t
 from ingots_stub import Slot
 from sql_stub import (
     BoundSqlColumn,
+    BoundStatement,
     SqlColumn,
     SqlForeignKey,
-    SqliteTemplate,
     SqlProject,
     SqlSchemaUnit,
     SqlShardedTable,
     SqlSpace,
     SqlTable,
     SqlUnit,
-    Statement,
+    quote_name,
     sql_foreign_key,
 )
 
@@ -94,25 +94,21 @@ class AuthProject(SqlProject):
     sql = Slot(AuthSqlUnit)
 
 
-FIND_NAME = SqliteTemplate("SELECT {} FROM {} WHERE {} = {}")
-
-
 @t.final
 class Join:
     """A query of two tables: mypy takes only a reference to the one joined."""
-
-    SELECT = SqliteTemplate("SELECT {}.{} FROM {} JOIN {} ON {}.{} = {}.{}")
 
     def build[TableType: SqlTable](
         self,
         column: BoundSqlColumn,
         fk: SqlForeignKey[TableType],
         joined: TableType,
-    ) -> Statement:
+    ) -> BoundStatement:
         (own,), (pk,) = fk.get_columns(), joined.get_pk()
-        table = own.get_table()
-        return self.SELECT.build(
-            joined, column, table, joined, table, own, joined, pk
+        q, table = quote_name, own.get_table()
+        return BoundStatement(
+            text=f"SELECT {q(joined)}.{q(column)} FROM {q(table)}"
+            f" JOIN {q(joined)} ON {q(table)}.{q(own)} = {q(joined)}.{q(pk)}"
         )
 
 
@@ -120,33 +116,42 @@ class Join:
 class Parents:
     """A table joined with itself."""
 
-    SELECT = SqliteTemplate("SELECT p.{} FROM {} AS c JOIN {} AS p ON c.{} = p.{}")
-
     def build[TableType: SqlTable](
         self,
         column: BoundSqlColumn,
         fk: SqlForeignKey[TableType],
         table: TableType,
-    ) -> Statement:
+    ) -> BoundStatement:
         (own,), (pk,) = fk.get_columns(), table.get_pk()
-        return self.SELECT.build(column, table, table, own, pk)
+        q = quote_name
+        return BoundStatement(
+            text=f"SELECT p.{q(column)} FROM {q(table)} AS c"
+            f" JOIN {q(table)} AS p ON c.{q(own)} = p.{q(pk)}"
+        )
 
 
-def list_session_names(project: AuthProject) -> Statement:
+def list_session_names(project: AuthProject) -> BoundStatement:
     space = project.sql.schema.auth
     return Join().build(
         space.profiles.name, space.sessions.fk_profile(), space.profiles
     )
 
 
-def find_name(project: AuthProject, uid: str) -> Statement:
+def find_name(project: AuthProject, uid: str) -> BoundStatement:
     profiles = project.sql.schema.auth.profiles
-    return FIND_NAME.build(profiles.name, profiles, profiles.uid, uid)
+    q = quote_name
+    return BoundStatement(
+        text=f"SELECT {q(profiles.name)} FROM {q(profiles)}"
+        f" WHERE {q(profiles.uid)} = ?",
+        values=(uid,),
+    )
 
 
-def list_actors(project: AuthProject, month: str) -> Statement:
+def list_actors(project: AuthProject, month: str) -> BoundStatement:
     activities = project.sql.schema.auth.activities.get_shard(month)
-    return SqliteTemplate("SELECT {} FROM {}").build(activities.who, activities)
+    return BoundStatement(
+        text=f"SELECT {quote_name(activities.who)} FROM {quote_name(activities)}"
+    )
 
 
 # ingot-shop
@@ -209,31 +214,18 @@ class ShopCategoriesTable(SqlTable):
 class Returned:
     """A join by two columns: the text is of the key it expects."""
 
-    SELECT = SqliteTemplate(
-        "SELECT {}.{} FROM {} JOIN {} ON {}.{} = {}.{} AND {}.{} = {}.{}"
-    )
-
     def build[TableType: SqlTable](
         self,
         column: BoundSqlColumn,
         fk: SqlForeignKey[TableType],
         joined: TableType,
-    ) -> Statement:
+    ) -> BoundStatement:
         (first, second), (pk1, pk2) = fk.get_columns(), joined.get_pk()
-        table = first.get_table()
-        return self.SELECT.build(
-            joined,
-            column,
-            table,
-            joined,
-            table,
-            first,
-            joined,
-            pk1,
-            table,
-            second,
-            joined,
-            pk2,
+        q, table = quote_name, first.get_table()
+        return BoundStatement(
+            text=f"SELECT {q(joined)}.{q(column)} FROM {q(table)}"
+            f" JOIN {q(joined)} ON {q(table)}.{q(first)} = {q(joined)}.{q(pk1)}"
+            f" AND {q(table)}.{q(second)} = {q(joined)}.{q(pk2)}"
         )
 
 
@@ -244,12 +236,12 @@ class ShopSpace(SqlSpace):
     categories = ShopCategoriesTable()
 
 
-def list_parent_titles(project: "ShopProject") -> Statement:
+def list_parent_titles(project: "ShopProject") -> BoundStatement:
     categories = project.sql.schema.shop.categories
     return Parents().build(categories.title, categories.fk_parent(), categories)
 
 
-def list_returned(project: "ShopProject") -> Statement:
+def list_returned(project: "ShopProject") -> BoundStatement:
     shop = project.sql.schema.shop
     return Returned().build(shop.lines.title, shop.returns.fk_line(), shop.lines)
 
@@ -299,14 +291,16 @@ class AppProject(AuthProject, ShopProject):
 class Locales:
     """The own table of the app is typed: its new column is there."""
 
-    SELECT = SqliteTemplate("SELECT {} FROM {}")
-
-    def build(self, project: AppProject) -> Statement:
+    def build(self, project: AppProject) -> BoundStatement:
         profiles = project.sql.schema.auth.profiles
-        return self.SELECT.build(profiles.locale, profiles)
+        return BoundStatement(
+            text=f"SELECT {quote_name(profiles.locale)} FROM {quote_name(profiles)}"
+        )
 
 
-def list_traces(project: AppProject) -> Statement:
+def list_traces(project: AppProject) -> BoundStatement:
     """A shard is of the class of the app, its new column there."""
     activities = project.sql.schema.auth.activities.get_shard("202612")
-    return SqliteTemplate("SELECT {} FROM {}").build(activities.trace, activities)
+    return BoundStatement(
+        text=f"SELECT {quote_name(activities.trace)} FROM {quote_name(activities)}"
+    )

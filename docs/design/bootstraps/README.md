@@ -166,6 +166,55 @@ repeat.
   `op_<rpc>` of that unit. The test builds a tiny project with a tiny
   unit of its own, and never imports the real one.
 
+### The project of an addon
+
+Every addon with a project ships `<addon>/project`, a project of its own
+kind over `ingots/project` (`INCLUDES = ["ingots/project"]`, no params of
+its own): the settings and logging units of the project, the class of the
+addon as its base, and the unit the application fills, where it has one.
+Where a file of the includer and one of `ingots/project` meet at a path,
+the includer's wins; the four templates (`project.py`, `settings.py`,
+`logging.py` and the unit of the addon) are copies, so the addon owns
+them and `ingots/project` stays free of any addon.
+
+| Addon | Unit besides settings and logging | Base of the project |
+|---|---|---|
+| `ingot-grpcio` | `grpcio.py` | `GrpcProject` |
+| `ingot-starlette` | `starlette.py`, `asgi.py` | `StarletteProject` |
+| `ingot-pymongo` | `mongodb.py` | `MongoDbProject` |
+| `ingot-mail` | `mail.py`, a memory mailer | `MailProject` |
+| `ingot-redis` | none | `RedisProject` |
+| `ingot-sql` | `sql.py`, SQLite | `SqliteProject` (`contrib.aiosqlite`) |
+| `ingot-mysql` | `sql.py` | `MysqlProject` |
+| `ingot-postgresql` | `sql.py` | `PostgresqlProject` |
+
+The env prefix of the flat layout is the placeholder `@ENV_CONFIGS_PREFIX@`
+on its own line (a comment in a package), so the template reads as the
+file it makes. The first form hid the newline in the value of a computed
+`prefix_line`; it was removed in `ingots` 0.41, no alias kept.
+
+### The starters of an application
+
+`ingot-auth/web` and `ingot-auth/game` are starters: a project over HTTP
+and JSON, or over gRPC, on MongoDB, Redis and SMTP, with the auth preset,
+an entry point and a test, as the `examples/web` and `examples/game` of
+the addon. They are generators: the author owns the result and bends
+it. The class of the runtime that story [auth.1.3](../auth/README.md#auth-1-3) draws
+(`AuthWebStarter` to subclass) is another way to the same need, still a
+Draft; these two do not close it. The tool is simple on purpose: a
+bootstrap makes a base and shows the direction, and the roughness is
+fixed by hand after the build.
+
+### The release of the bootstraps
+
+Addons move to the next `ingots` one by one, in the order of their
+dependencies: `ingots`, then `ingot-sql`, `ingot-mail`, `ingot-redis`,
+`ingot-pymongo`, `ingot-grpcio`, `ingot-starlette`, then `ingot-mysql` and
+`ingot-postgresql` (they pin `ingot-sql`), then `ingot-auth`. The
+`dep-behind` check of each is red until `ingot-auth` follows: expected,
+not a defect. A `wheel-test` that cannot see the version just released is
+the lag of the index: rerun it.
+
 ## Questions
 
 1. Module or package for `entity`, `component`, `operation`, `command`? A

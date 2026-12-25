@@ -10,7 +10,7 @@ from app import (
     Parents,
     ShopOrdersTable,
 )
-from sql_stub import SqlForeignKey, SqliteTemplate, sql_foreign_key
+from sql_stub import SqlForeignKey, quote_name, sql_foreign_key
 
 
 class WrongSpace(AuthSpace):
@@ -37,8 +37,8 @@ def join(project: AuthProject, app: AppProject) -> None:
 def use(project: AuthProject, app: AppProject) -> None:
     profiles = project.sql.schema.auth.profiles
     profiles.name = profiles.uid  # error: read only
-    SqliteTemplate("SELECT {}").build(AuthProfilesTable.uid)  # error: not bound
-    SqliteTemplate("SELECT {}").build(profiles.locale)  # error: of the app alone
+    quote_name(AuthProfilesTable.uid)  # error: not bound
+    quote_name(profiles.locale)  # error: of the app alone
     project.sql.schema.auth.profiles.get_shard("1")  # error: not sharded
     app.sql.schema.shop.orders.status  # error: no such column
-    SqliteTemplate("SELECT {}").build(project.sql.schema.auth)  # error: a space
+    quote_name(project.sql.schema.auth)  # error: a space

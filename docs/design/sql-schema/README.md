@@ -2,7 +2,8 @@
 
 - Status: Accepted
 - Packages: ingot-sql; the auth space sketched in ingot-auth against it
-- Date: 2026-12-11
+- Date: 2026-12-11; 2026-12-25, the names after the statements of
+  [sql-layer](../sql-layer/README.md)
 - ADRs: [0004](../../adr/0004-static-composition-with-typed-slots.md),
   [0007](../../adr/0007-code-layout-and-naming.md),
   [0014](../../adr/0014-name-a-class-by-its-kind-or-its-role.md),
@@ -10,9 +11,9 @@
 
 ## Problem
 
-A query names its tables and columns. Written as text or as `SqlName("users")`
-at each place, they cannot be renamed by an application, and a slip is found
-by the server. The names are to be in one place, typed, and replaceable.
+A query names its tables and columns. Written as text at each place, they
+cannot be renamed by an application, and a slip is found by the server. The
+names are to be in one place, typed, and replaceable.
 
 The schema is a mirror of the structure of the database in code, no more: no
 types, defaults, indexes nor constraints. Those belong to the migrations, of
@@ -41,14 +42,14 @@ a later design or of a tool of the application.
 ## Rules and examples
 
 - Rule: a name of a statement is a `BaseSqlName`, `get_name() -> str`:
-  `SqlName`, `SqlTable`, a bound column. A template quotes what `get_name`
+  `SqlTable`, a bound column. `db.queries.quote_name` quotes what `get_name`
   gives.
-  - Example: `T.build(users.name, users, users.uid, uid)`.
+  - Example: `f"SELECT {quote(users.name)} FROM {quote(users)}"`.
 - Rule: a column is declared and bound, as `Factory` and `BoundFactory` of
   ingots. `SqlColumn("uid")` is a class attribute of a table; on the table it is a `BoundSqlColumn`, its name and its table,
   `get_table()`. Only a bound one is a name of a statement. On a table a
   column is read only.
-  - Example: `AuthProfilesTable.uid` given to a template: refused by mypy.
+  - Example: `AuthProfilesTable.uid` given to `quote_name`: refused by mypy.
 - Rule: a table is a class, `tbl_name` and its columns as class attributes;
   `list_columns()` iterates them bound, in the order of their declaration.
   - Example: a column may be called `name`, since the table's is `tbl_name`.
@@ -81,7 +82,7 @@ a later design or of a tool of the application.
     `auth_activities_202612`; renamed by an application, `log_202612`.
   - A shard of a shard is named by its own key alone.
   - The table of the space is of no shard: its `get_name` is
-    `SqlStatementError`, made by `for_table`, at run time alone.
+    `SqlStatementError`, made by `for_name`, at run time alone.
   - Which shards there are, and which one a key goes to, is of the storage,
     not of the schema. Each `get_shard` makes a table, so the columns of two
     are not equal: keep the shard through a query.
@@ -96,9 +97,8 @@ a later design or of a tool of the application.
     columns is refused too.
 - Rule: the spaces are slots of `project.sql.schema`; an application merges
   the schema units of its addons by inheritance.
-- Rule: `SqlName` and the columns are plain classes, their name read by
-  `get_name()` alone. `SqlName`, released as a dataclass, loses its public
-  `name`. A bound column is made at each access, equal by its table and name.
+- Rule: the columns are plain classes, their name read by `get_name()` alone.
+  A bound column is made at each access, equal by its table and name.
 
 ## API sketch
 
@@ -148,7 +148,11 @@ class AuthSqlUnit(SqlUnit):
 
 
 profiles = project.sql.schema.auth.profiles
-FIND_NAME.build(profiles.name, profiles, profiles.uid, uid)
+quote, marks = db.queries.quote_name, db.queries.generate_placeholders()
+find_name = Statement(
+    f"SELECT {quote(profiles.name)} FROM {quote(profiles)}"
+    f" WHERE {quote(profiles.uid)} = {next(marks)}"
+)
 ```
 
 A method relating two tables:
@@ -159,7 +163,7 @@ def build[TableType: SqlTable](
     column: BoundSqlColumn,
     fk: SqlForeignKey[TableType],
     joined: TableType,
-) -> Statement:
+) -> BoundStatement:
     (own,), (pk,) = fk.get_columns(), joined.get_pk()
 
 
@@ -176,7 +180,7 @@ class AuthActivitiesTable(SqlShardedTable):
 
 
 activities = space.activities.get_shard(month)
-LIST.build(activities.who, activities)
+f"SELECT {quote(activities.who)} FROM {quote(activities)}"
 ```
 
 An application:
@@ -220,7 +224,7 @@ Not built here; the shapes the schema has to allow.
 
 | Category | Threat | Answer |
 |---|---|---|
-| Tampering | data of outside made a name of a table or a column | the schema is code of its author; a name is quoted by the template |
+| Tampering | data of outside made a name of a table or a column | the schema is code of its author; a name is quoted by `quote_name` |
 
 ## Alternatives
 
@@ -256,7 +260,7 @@ None.
 1. ingot-sql: `BaseSqlName`, `SqlColumn`, `BoundSqlColumn`,
    `SqlForeignKey`, `sql_foreign_key`, `SqlTable`, `SqlShardedTable`,
    `SqlSpace`,
-   `SqlSchemaUnit` in the slot `sql.schema`; the templates take any
+   `SqlSchemaUnit` in the slot `sql.schema`; `quote_name` takes any
    `BaseSqlName`; the contract builds by a table and a column. Checked by a
    sketch of the auth space in ingot-auth, `contrib/storages/sql`, on a
    checkout of ingot-sql, then released.

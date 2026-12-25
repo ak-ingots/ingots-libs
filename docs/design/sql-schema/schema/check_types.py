@@ -21,7 +21,6 @@ from app import (
 from sql_stub import (
     SqlColumn,
     SqlForeignKey,
-    SqlName,
     SqlSpace,
     SqlStatementError,
     SqlTable,
@@ -77,7 +76,6 @@ assert [c.get_name() for c in profiles.list_columns()] == [
     "login",
     "locale",
 ]
-assert SqlName("a").get_name() == "a"
 assert profiles.get_pk() == (profiles.uid,)
 secrets = app.sql.schema.auth.secrets
 assert secrets.get_pk() == (secrets.profile_uid,)

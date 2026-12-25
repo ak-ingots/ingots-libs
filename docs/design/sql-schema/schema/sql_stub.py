@@ -1,6 +1,6 @@
 """
-What the prototype needs of ingot-sql: the names, a template that takes them,
-and the schema. One dialect, SQLite: dialects, and the builders, are the
+What the prototype needs of ingot-sql: the names, their quoting, and the
+schema. One dialect, SQLite: dialects, and the builders, are the
 business of the design of sql-layer.
 """
 
@@ -16,21 +16,10 @@ class SqlStatementError(Exception):
 
 
 class BaseSqlName:
-    """What a template puts into its text, quoted."""
+    """What ``quote_name`` puts into a text, quoted."""
 
     def get_name(self) -> str:
         raise NotImplementedError
-
-
-class SqlName(BaseSqlName):
-    """A name as it is: by hand, of no schema, and the base of the columns'."""
-
-    def __init__(self, name: str) -> None:
-        self._name = name
-
-    @t.override
-    def get_name(self) -> str:
-        return self._name
 
 
 # not `class SqlForeignKey[...]`: the parameter would be inferred covariant, and
@@ -39,12 +28,16 @@ TableType = t.TypeVar("TableType", bound="SqlTable")
 SelfType = t.TypeVar("SelfType", bound="SqlTable")
 
 
-class BoundSqlColumn(SqlName):
+class BoundSqlColumn(BaseSqlName):
     """A column of a table: what a statement takes."""
 
     def __init__(self, name: str, table: "SqlTable") -> None:
-        super().__init__(name)
+        self._name = name
         self._table = table
+
+    @t.override
+    def get_name(self) -> str:
+        return self._name
 
     def get_table(self) -> "SqlTable":
         return self._table
@@ -226,32 +219,15 @@ class SqlSchemaUnit(Unit):
     """The spaces of the project, a slot each."""
 
 
-@dataclasses.dataclass(frozen=True)
-class Statement:
+@dataclasses.dataclass(slots=True, kw_only=True, eq=False)
+class BoundStatement:
     text: str
     values: tuple[t.Any, ...] = dataclasses.field(default=(), repr=False)
 
 
-type SqlValue = str | int | float | bytes | None
-
-
-class SqliteTemplate:
-    def __init__(self, text: t.LiteralString) -> None:
-        self._parts = tuple(text.split("{}"))
-
-    def build(self, *params: SqlValue | BaseSqlName) -> Statement:
-        if len(params) != len(self._parts) - 1:
-            raise SqlStatementError("the params do not match the placeholders")
-        text = [self._parts[0]]
-        values: list[t.Any] = []
-        for param, part in zip(params, self._parts[1:]):
-            if isinstance(param, BaseSqlName):
-                text.append('"' + param.get_name().replace('"', '""') + '"')
-            else:
-                text.append("?")
-                values.append(param)
-            text.append(part)
-        return Statement("".join(text), tuple(values))
+def quote_name(name: BaseSqlName) -> str:
+    """``db.queries.quote_name`` of SQLite; the mark of a value is ``?``."""
+    return '"' + name.get_name().replace('"', '""') + '"'
 
 
 class SqlUnit(Unit):

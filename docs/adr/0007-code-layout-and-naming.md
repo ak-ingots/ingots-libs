@@ -118,7 +118,7 @@ their own.
 Added 2026-12-11, written down from the conversations that decided them.
 
 - **Relative imports go at most two dots**, `from .base`, `from ..data`; a
-  deeper one is absolute (`from ingot_sql.sql.data import ...`), and so is
+  deeper one is absolute (`from ingot_sql.sql.errors import ...`), and so is
   a reference in a docstring: counting dots to find a module is hard to
   read.
 - **An entity's own identifier is `uid`, a reference to another entity

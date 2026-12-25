@@ -73,11 +73,14 @@ dep-behind:
 dep-next:
 	@$(DEPENDENTS) next
 
+# the tests of a dependent run as its own `make test` does: with the
+# PYTHONPATH its Makefile exports (the demo of ingot-starlette)
 dep-try:
 	@test -n "$(OF)" || { echo "OF=<package> is required"; exit 1; }
 	@failed=""; for r in $$($(DEPENDENTS) list $(OF)); do \
 		echo "== $$r ($$(git -C $$r branch --show-current))"; \
-		(cd $$r && uv run --quiet --with "$(WITH)" python -m unittest discover -s tests -t .) \
+		(cd $$r && PYTHONPATH="$$(sed -n 's/^export PYTHONPATH := *//p' Makefile)" \
+			uv run --quiet --with "$(WITH)" python -m unittest discover -s tests -t .) \
 			|| failed="$$failed $$r"; \
 	done; \
 	if [ -n "$$failed" ]; then echo "failed:$$failed"; exit 1; fi

@@ -40,12 +40,13 @@ stateDiagram-v2
 ## Stories
 
 As an actor, I want something, so that some outcome. Each story taken is
-accepted by the code its actor writes, in the API sketch below; the stories
-left for later say what the API must not shut out.
+accepted by the code its actor writes, in the API sketch below; one not
+taken says what the API must not shut out. Which comes when is not told here
+but in the slices, at the end.
 
-| # | Actor | Story | Now or later |
-|---|---|---|---|
-| 1 | author of an application | ... | now |
+| # | Actor | Story |
+|---|---|---|
+| 1 | author of an application | ... |
 
 ## Rules and examples
 
@@ -113,7 +114,14 @@ blindly.
 
 ## Slices
 
-The implementation, a pull request a slice, each with its first consumer: a
-thin path through every layer first, then the rest.
+The sections above are the epic; this is the order it is built in, without
+contradictions: a slice waits only for those above it. A slice is a pull
+request in each repository it touches, with its first consumer: a thin path
+through every layer first, then the rest. A story in no slice is not taken,
+said below the table. The status is `Planned`, `In progress` or `Built`, with
+the pull requests or the release.
 
-1. ...
+| Slice | What | Stories | After | Status |
+|---|---|---|---|---|
+| 1 | ... | 1, 2 | | Planned |
+| 2 | ... | 3 | 1 | Planned |

@@ -89,6 +89,10 @@ sqlite3 called in the loop.
   - Question: the statement already running in the driver. aiosqlite runs
     it on in its thread after the cancellation; the backend interrupts it
     (`interrupt()`) before the rollback.
+- Rule: a commit that would be a rollback raises: the rows of a block are
+  never lost in silence.
+  - Example: an error caught within the block, any on PostgreSQL, a deadlock
+    on MySQL: its commit is a `SqlDatabaseError`.
 - Rule: values are bound, never put into the text; the text of `Sql` is
   code, a `LiteralString`.
   - Example: `Sql("... WHERE name = {}", name)`, never

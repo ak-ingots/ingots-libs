@@ -285,6 +285,6 @@ waits for.
 |---|---|---|---|---|
 | 1 | `ingots`: the steps `_check` and `_run_operation` of the runner open, tried by `ingot-otel` on a checkout before a release | ground for 1, 5, 7 | | Built, ingots 0.43.0 |
 | 2 | `ingot-otel`: the unit, the runner, the id of the trace in the logs, OTLP; tried on the operations of `ingot-auth` | 1, 3, 4, 5, 7 | 1 | Built, ingot-otel 0.1.0 |
-| 3 | `ingot-otel`: `OTelOperation`; `ingot-auth[otel]`: the `method` of the starts and of the mails of a code | 8 | 2 | In progress |
+| 3 | `ingot-otel`: `OTelOperation`; `ingot-auth[otel]`: the `method` of the starts and of the mails of a code | 8 | 2 | Built, ingot-otel 0.1.0, ingot-auth 0.17.0 |
 | 4 | `ingot-otel`: the slots of a counter and a histogram, the config of the buckets | 2 | 2 | Planned |
 | 5 | `ingot-otel[prometheus]`: the server of `/metrics` | 6 | 2 | Planned |

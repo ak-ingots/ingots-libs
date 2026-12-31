@@ -77,7 +77,7 @@ a later design or of a tool of the application.
   - `table.list_foreign_keys()` gives them all.
 - Rule: many tables of one shape are one `SqlShardedTable`, declared as any
   table. `get_shard(key)` gives the table of a shard, of the same class,
-  named `tbl_name`, `_`, the key.
+  named `tbl_name`, `_`, the key. An empty key is no shard.
   - Example: `space.activities.get_shard("202612").who`, a table
     `auth_activities_202612`; renamed by an application, `log_202612`.
   - A shard of a shard is named by its own key alone.

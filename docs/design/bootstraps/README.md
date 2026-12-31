@@ -80,11 +80,19 @@ examples keep a module each: moving them is left to the author. `py.typed`
 and the root `__init__.py` come from `claude/python_library` of a new addon.
 
 No bootstrap of this domain includes or depends on `claude/python_library`,
-and there is no `addon` bootstrap: starting an addon is two builds the
-author does once, locally, `claude/python_library` for the repository, then
-`ingots/project` into it (`--skip-existing` where they meet). That recipe is
-a paragraph of the README of the domain, not code. A package inside an
-application, a domain, is `unit` already.
+of a private repository. A package inside an application, a domain, is
+`unit` already.
+
+## The addon
+
+`ingots/addon` starts the repository of an addon of `ak-ingots`: it includes
+`ingots/project` and owns the rest, exported once from `claude/python_library`
+and fitted to the living addons: no docs of its own, no routine scripts (those
+of the meta repository), the floor of the coverage 99%, the workflow `release`
+calling those of `ingots-libs`. An includer replaces a file of an includee and
+drops none, so an include would not do even were the kit public. It is of the
+ecosystem, not for an addon of anyone. The build passes its `make check` as it
+is.
 
 ## Order
 

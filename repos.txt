@@ -11,5 +11,6 @@ ingot-sql
 ingot-mysql
 ingot-postgresql
 ingot-starlette
+ingot-otel
 ingot-auth
 ingot-admin

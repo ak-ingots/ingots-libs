@@ -75,12 +75,18 @@ dep-next:
 
 # the tests of a dependent run as its own `make test` does: with the
 # PYTHONPATH its Makefile exports (the demo of ingot-starlette)
+# A directory is built first: uv keeps its build of one while pyproject.toml
+# does not change, and would test the old code.
 dep-try:
 	@test -n "$(OF)" || { echo "OF=<package> is required"; exit 1; }
-	@failed=""; for r in $$($(DEPENDENTS) list $(OF)); do \
+	@with="$(WITH)"; if [ -d "$$with" ]; then \
+		dist=$$(mktemp -d) && uv build -q --wheel -o "$$dist" "$$with" || exit 1; \
+		with=$$(ls "$$dist"/*.whl); \
+	fi; \
+	failed=""; for r in $$($(DEPENDENTS) list $(OF)); do \
 		echo "== $$r ($$(git -C $$r branch --show-current))"; \
 		(cd $$r && PYTHONPATH="$$(sed -n 's/^export PYTHONPATH := *//p' Makefile)" \
-			uv run --quiet --with "$(WITH)" python -m unittest discover -s tests -t .) \
+			uv run --quiet --with "$$with" python -m unittest discover -s tests -t .) \
 			|| failed="$$failed $$r"; \
 	done; \
 	if [ -n "$$failed" ]; then echo "failed:$$failed"; exit 1; fi

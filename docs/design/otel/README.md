@@ -1,7 +1,8 @@
 # OpenTelemetry: the operations measured, the metrics of units
 
 - Status: Proposed
-- Packages: ingots (two steps of the runner open), ingot-otel (new); the
+- Packages: ingots (two steps of the runner open), ingot-otel (new),
+  ingot-starlette and ingot-grpcio (the durations of the transports); the
   operations of the other addons are measured with no change of theirs
 - Date: 2026-12-30
 - ADRs: [0004](../../adr/0004-static-composition-with-typed-slots.md),
@@ -41,6 +42,7 @@ domain.
 | 6 | operator | Prometheus takes the metrics from `/metrics` |
 | 7 | author of an addon | my operations are measured in the application that joins `OTelProject`, my package knowing nothing of it |
 | 8 | author of an operation | I tell attributes of my own, the method of a sign-in, to its span and its duration, checked by mypy |
+| 9 | operator | I see how long the requests of HTTP and the calls of gRPC take, by route or method and by status |
 
 ## Rules and examples
 
@@ -76,7 +78,13 @@ domain.
     told by its own class, as one extending that of the core.
 - Rule: an attribute of a metric is of few values, a `Literal`, a `StrEnum`
   or a `bool`, checked when the class is created: a series is kept for each
-  set of values. A uid goes to the span or the log.
+  set of values. A uid goes to the span or the log. Where the author of an
+  addon knows them few and no type can tell them, `OTelBounded[str]`, or of
+  `int`, is the promise, seen in a review; a plain `str` stays an error.
+  - Example: `http.route`, `rpc.method` and the status of a response, of the
+    semantic conventions, declared by the metrics of the transports.
+- Rule: `error.type` of an operation is told by the addon, and refused among
+  its own attributes; a metric of a unit declares it, nobody else tells it.
 - Rule: the class of the attributes of a metric is named `*OTelAttrs`,
   `PaidOTelAttrs`: the auth has attributes of its own.
 - Rule: a name or a value told to OpenTelemetry by the code of an addon is a
@@ -94,10 +102,33 @@ domain.
   - Example: an application declares the config again in its configs,
     `(*ShopConfigs.SHOP_PAYMENT_AMOUNT_BUCKETS.default, 1000)`; a deployment
     sets `APP_SHOP_PAYMENT_AMOUNT_BUCKETS=10,100`, which wins.
+  - Example: the configs of the application do not join `ShopConfigs`, or
+    have a config of another kind under the name: a `TypeError` naming the
+    metric and the config.
   - All the processes of a service take the same: the quantiles of mixed
     buckets are wrong.
+- Rule: a metric on a unit of a project without `OTelUnit` is a `TypeError`
+  at its first access: silent, nobody would see it is not told. Before the
+  project is configured it tells nothing, as the operations; the instrument
+  taken then tells once it is.
+- Rule: a unit joining two bases that have different metrics under one
+  attribute is a `TypeError` when its class is created, and declares its own.
 - Rule: a metric of a change is told by a subscriber of its event, not in
   its transaction: a rollback undoes the change, not the count.
+- Rule: a transport tells the duration of what it answers in a contrib of its
+  addon, under the names of the semantic conventions; its core never imports
+  `ingot-otel`.
+- Rule: a series is never of the making of a client: the route of a request
+  is its template, `/api/orders/{uid}`, none where no route takes the path; a
+  method out of the conventions is `_OTHER`; a call of a method the server
+  does not have is not told.
+- Rule: a request is timed to the end of its response, what runs in the
+  background after it left out; a stream of gRPC to its end. A WebSocket is
+  not told.
+- Rule: `error.type` is told of a fault of the server alone, a status from 500
+  or a code such as `INTERNAL`. A client gone is no fault: no status by HTTP,
+  `CANCELLED` by gRPC; a call out of its deadline is `DEADLINE_EXCEEDED`, a
+  fault, though grpcio cancels both alike.
 
 ## API sketch
 
@@ -182,8 +213,10 @@ class OTelOperationsRunner(OperationsRunner):
             return await super()._run_operation(operation, parameters, metadata)
 ```
 
-By mypy: the attributes of a metric, none forgotten nor made up. At the
-creation of a class: the types of the attributes. At run time: nothing.
+By mypy: the attributes of a metric, none forgotten nor made up in a dict
+written in the call; a variable of a wider typed dict passes, its other keys
+told. At the creation of a class: the types of the attributes. At run time:
+nothing.
 
 ## Dependencies
 
@@ -253,8 +286,8 @@ Each of a design of its own, on what this one builds:
 
 - the libraries of the addons: the statements of SQL and the pool of a
   database, the clients of Redis and MongoDB, the mail;
-- the transports, gRPC and Starlette: the spans of their calls, one trace
-  through several services;
+- the spans of the transports, gRPC and Starlette, one trace through several
+  services; the calls of a client of gRPC;
 - the metrics of the domain of `ingot-auth`.
 
 Not taken at all: the Baggage, which sends data to every service called; the
@@ -286,5 +319,6 @@ waits for.
 | 1 | `ingots`: the steps `_check` and `_run_operation` of the runner open, tried by `ingot-otel` on a checkout before a release | ground for 1, 5, 7 | | Built, ingots 0.43.0 |
 | 2 | `ingot-otel`: the unit, the runner, the id of the trace in the logs, OTLP; tried on the operations of `ingot-auth` | 1, 3, 4, 5, 7 | 1 | Built, ingot-otel 0.1.0 |
 | 3 | `ingot-otel`: `OTelOperation`; `ingot-auth[otel]`: the `method` of the starts and of the mails of a code | 8 | 2 | Built, ingot-otel 0.1.0, ingot-auth 0.17.0 |
-| 4 | `ingot-otel`: the slots of a counter and a histogram, the config of the buckets | 2 | 2 | Planned |
-| 5 | `ingot-otel[prometheus]`: the server of `/metrics` | 6 | 2 | Planned |
+| 4 | `ingot-otel`: the slots of a counter and a histogram, the config of the buckets | 2 | 2 | Built, ingot-otel 0.2.0 |
+| 5 | `ingot-starlette[otel]`, `ingot-grpcio[otel]`: the duration of the requests and the calls | 9 | 4 | Built, ingot-starlette 0.11.0, ingot-grpcio 0.24.0 |
+| 6 | `ingot-otel[prometheus]`: the server of `/metrics` | 6 | 2 | Planned |

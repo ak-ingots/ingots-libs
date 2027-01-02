@@ -20,6 +20,8 @@ and how: `ingots.perf` of ingots.
   the stand of Docker Compose, what `stand` of such a stand delegates to.
 - `check-host [--system-cpus CPUS]`: the state of the host on stdout,
   why a run refuses on stderr, exiting 1.
+- `quiet-host.ini`: the processes that must not run during a run, a name and
+  a regular expression of the command line each; `check-host` refuses on any.
 - `tune-host on|off`, as root: the boost off and the cores steady, or back.
 - `dataclass-bench [--fields N]...`: the creation cost of a dataclass over
   its configs, a table on stdout; `taskset -c N` on a quiet host
@@ -47,7 +49,7 @@ From the root of the meta repository, the stand named from it:
 
 ```sh
 make -C perf tune-host               # once a boot, sudo; MODE=off gives it back
-make -C perf check-host              # the IDE closed, Claude Code on the system cores
+make -C perf check-host              # those of quiet-host.ini closed, Claude Code on the system cores
 make -C perf run STAND=ingot-auth/perf/game
 make -C perf run STAND=ingot-auth/perf/game SCENARIOS=sign-in \
     ARGS="--config PERF_ROUNDS=1"

@@ -2,21 +2,23 @@
 """
 perf/check-host [--system-cpus CPUS]: the host of a run of the load, its
 state a line on stdout, for the report; why a run refuses to start on
-stderr, exiting 1: the boost on, the IDE on the server, Claude Code off
-the cores of the system, the memory short.
+stderr, exiting 1: the boost on, a process of perf/quiet-host.ini running,
+Claude Code off the cores of the system, the memory short.
 """
 
 import argparse
+import configparser
 import os
 import pathlib
 import platform
+import re
 import sys
 
 # what a run refuses below: the memory available, in KiB
 MIN_AVAILABLE_KIB = 2 * 1024 * 1024
 
-# the IDE connected to the server, which a run wants off
-IDE_MARKERS = ("JetBrains/RemoteDev", "pycharm")
+# the processes a run wants off, a name and a regular expression each
+QUIET_HOST_FILE = pathlib.Path(__file__).resolve().with_name("quiet-host.ini")
 
 # Claude Code, which takes up to a third of a CPU while it works: allowed
 # on the cores of the system alone, PERF_SYSTEM_CPUS
@@ -47,6 +49,40 @@ def get_affinity(pid: int) -> frozenset[int]:
         return frozenset()
 
 
+def read_unwanted() -> dict[str, re.Pattern[str]]:
+    parser = configparser.ConfigParser(interpolation=None, delimiters=("=",))
+    parser.optionxform = str  # type: ignore[assignment,method-assign]
+    with QUIET_HOST_FILE.open() as file:
+        parser.read_file(file)
+    return {name: re.compile(regex) for name, regex in parser["processes"].items()}
+
+
+def get_ancestors() -> frozenset[str]:
+    """This process and its parents: a shell may name what it looks for."""
+    pids: set[str] = set()
+    pid = str(os.getpid())
+    while pid not in pids and pid != "0":
+        pids.add(pid)
+        # the name of a command, in parentheses, may hold spaces
+        pid = (read_file(f"/proc/{pid}/stat").rpartition(")")[2].split() or ["", "0"])[1]
+    return frozenset(pids)
+
+
+def find_running(pids: list[str]) -> dict[str, list[str]]:
+    """The unwanted that run, the PIDs of each."""
+    ancestors = get_ancestors()
+    cmdlines = {
+        pid: read_file(f"/proc/{pid}/cmdline").replace("\0", " ")
+        for pid in pids
+        if pid not in ancestors
+    }
+    running = {
+        name: [pid for pid, cmdline in cmdlines.items() if regex.search(cmdline)]
+        for name, regex in read_unwanted().items()
+    }
+    return {name: found for name, found in running.items() if found}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="perf/check-host")
     parser.add_argument("--system-cpus", default="0-1")
@@ -63,22 +99,22 @@ def main() -> None:
     boost = read_file("/sys/devices/system/cpu/cpufreq/boost")
     epp = read_file("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference")
     pids = [pid for pid in os.listdir("/proc") if pid.isdigit()]
-    ide = [p for p in pids if any(m in read_file(f"/proc/{p}/cmdline") for m in IDE_MARKERS)]
+    running = find_running(pids)
     system = parse_cpus(args.system_cpus)
     agents = [p for p in pids if read_file(f"/proc/{p}/comm") == AGENT_COMM]
     loose = [p for p in agents if not get_affinity(int(p)) <= system]
     agent = "loose" if loose else "pinned" if agents else "off"
     state = (
         f"{cpu}; kernel {platform.release()}; boost {boost}; epp {epp};"
-        f" available {available // 1024} MiB; ide {'on' if ide else 'off'};"
+        f" available {available // 1024} MiB; unwanted {', '.join(running) or 'none'};"
         f" claude {agent}"
     )
     print(state)
     refusals = []
     if boost != "0":
         refusals.append("the boost is on: sudo perf/tune-host on")
-    if ide:
-        refusals.append("the IDE is running on the server: close it")
+    for name, found in running.items():
+        refusals.append(f"{name} is running, close it: PID {', '.join(found)}")
     for pid in loose:
         refusals.append(
             f"Claude Code runs off the system cores: taskset -apc {args.system_cpus} {pid}"
